@@ -355,7 +355,48 @@ impl Feed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Player, Team};
+    use crate::model::{Award, Player, Team};
+    use serde_json::json;
+
+    fn cached_roster() -> Game {
+        let me = json!({
+            "account": 1, "hero": 6, "team": "Amber", "kills": 8, "deaths": 1,
+            "assists": 4, "souls": 32000, "last_hits": 5
+        });
+        serde_json::from_value(json!({
+            "id": 2, "start": 200, "duration": 123, "winner": "Amber", "mode": 1,
+            "me": me, "roster": [me]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn old_scoreboard_stays_visible_but_needs_an_award_lookup() {
+        let mut book = Library::default();
+        book.merge([cached_roster()]);
+        book.merge([Game {
+            roster: None,
+            ..cached_roster()
+        }]);
+        assert_eq!(book.games[0].players()[0].kills, 8);
+        assert!(!book.complete(2), "skipped award lookup for old roster");
+    }
+
+    #[test]
+    fn refreshed_badges_replace_the_old_roster_and_survive_history() {
+        let mut book = Library::default();
+        book.merge([cached_roster()]);
+        let mut fresh = cached_roster();
+        fresh.me.award = Some(Award::Mvp);
+        fresh.roster = Some(vec![fresh.me.clone()]);
+        book.merge([fresh]);
+        book.merge([Game {
+            roster: None,
+            ..cached_roster()
+        }]);
+        assert_eq!(book.games[0].players()[0].award, Some(Award::Mvp));
+        assert!(book.complete(2));
+    }
 
     #[test]
     fn late_profile_refresh_preserves_scoreboard_and_newer_matches() {
