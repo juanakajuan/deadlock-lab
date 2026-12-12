@@ -1,0 +1,440 @@
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+use async_channel::{Receiver, Sender};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    api,
+    ingest::IngestLog,
+    local::Local,
+    log::MatchLog,
+    model::{Game, Profile},
+};
+
+const SECOND: Duration = Duration::from_secs(1);
+const HISTORY_INTERVAL: Duration = Duration::from_secs(60);
+const STEAM_DELAY: u64 = 12;
+const MAX_LOOKUPS: usize = 4;
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Library {
+    pub games: Vec<Game>,
+    pub names: HashMap<u32, String>,
+}
+
+impl Library {
+    fn merge(&mut self, games: impl IntoIterator<Item = Game>) {
+        // The history endpoint can lag behind a direct match lookup.
+        self.games.extend(games);
+        self.games
+            .sort_by_key(|g| (std::cmp::Reverse(g.id), g.roster.is_none()));
+        self.games.dedup_by_key(|g| g.id);
+        self.games
+            .sort_by_key(|g| std::cmp::Reverse((g.start, g.id)));
+        self.games.truncate(100);
+    }
+
+    fn complete(&self, id: u64) -> bool {
+        self.games.iter().any(|g| g.id == id && g.roster.is_some())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SyncSource {
+    Console,
+    Ingest,
+    History,
+}
+
+pub enum Event {
+    Tick {
+        source: SyncSource,
+        finished: Option<u64>,
+        hints: Vec<u64>,
+    },
+    History(anyhow::Result<Vec<Game>>),
+    Details(u64, anyhow::Result<Game>),
+    Names(anyhow::Result<Vec<Profile>>),
+}
+
+fn monitor(path: Option<PathBuf>, helper: Option<PathBuf>, out: Sender<Event>) {
+    let mut log = MatchLog::default();
+    let mut ingest = IngestLog::default();
+    loop {
+        let data = path.as_ref().and_then(|p| log.poll(p).ok());
+        let recently_written = path
+            .as_ref()
+            .and_then(|p| p.metadata().ok()?.modified().ok()?.elapsed().ok())
+            .is_some_and(|age| age < Duration::from_secs(120));
+        let hints = helper.as_ref().and_then(|p| ingest.poll(p).ok());
+        let source = if data.is_some() && recently_written {
+            SyncSource::Console
+        } else if hints.is_some() {
+            SyncSource::Ingest
+        } else {
+            SyncSource::History
+        };
+        let finished = data.and_then(|mut ids| ids.pop());
+        if out
+            .send_blocking(Event::Tick {
+                source,
+                finished,
+                hints: hints.unwrap_or_default(),
+            })
+            .is_err()
+        {
+            return;
+        }
+        thread::sleep(SECOND);
+    }
+}
+
+struct Pending {
+    from_console: bool,
+    since: Instant,
+    next: Instant,
+    tried_steam: bool,
+}
+
+impl Pending {
+    fn new(now: Instant, from_console: bool) -> Self {
+        Self {
+            from_console,
+            since: now,
+            next: now,
+            tried_steam: false,
+        }
+    }
+
+    fn request(&mut self, now: Instant) -> Option<bool> {
+        if now < self.next {
+            return None;
+        }
+        let age = now.duration_since(self.since).as_secs();
+        // Deadlock API limits Steam fallback to 3 requests per hour per IP.
+        let steam = self.from_console && !self.tried_steam && age >= STEAM_DELAY;
+        self.tried_steam |= steam;
+        self.next = now
+            + Duration::from_secs(match age {
+                0..STEAM_DELAY => 4,
+                STEAM_DELAY..60 => 10,
+                60..300 => 30,
+                _ => 90,
+            });
+        Some(steam)
+    }
+}
+
+fn next_lookup(
+    pending: &mut BTreeMap<u64, Pending>,
+    loading: &HashSet<u64>,
+    now: Instant,
+) -> Option<(u64, bool)> {
+    let (&id, wait) = pending
+        .iter_mut()
+        .rev()
+        .filter(|(id, wait)| wait.next <= now && !loading.contains(id))
+        .min_by_key(|(_, wait)| (!wait.from_console, wait.next))?;
+    wait.request(now).map(|steam| (id, steam))
+}
+
+pub struct Feed {
+    pub account: u32,
+    pub book: Library,
+    pub selected: Option<u64>,
+    pub source: SyncSource,
+    pub refreshing: bool,
+    pub offline: bool,
+    pub save_error: bool,
+    pub loading: HashSet<u64>,
+    pending: BTreeMap<u64, Pending>,
+    next_history: Instant,
+    failed: HashSet<u64>,
+    tx: Sender<Event>,
+}
+
+impl Feed {
+    pub fn connect(account: u32, local: &Local) -> (Self, Receiver<Event>) {
+        let (tx, rx) = async_channel::unbounded();
+        let path = local
+            .log
+            .clone()
+            .filter(|_| local.detected.is_none_or(|id| account == id));
+        let out = tx.clone();
+        let helper = local.ingest_path(account);
+        thread::spawn(move || monitor(path, helper, out));
+        let book: Library = local.load(&format!("{account}.json")).unwrap_or_default();
+        let mut feed = Self {
+            account,
+            selected: book.games.first().map(|g| g.id),
+            book,
+            tx,
+            source: SyncSource::History,
+            refreshing: false,
+            offline: false,
+            save_error: false,
+            next_history: Instant::now(),
+            loading: HashSet::new(),
+            pending: BTreeMap::new(),
+            failed: HashSet::new(),
+        };
+        feed.refresh();
+        (feed, rx)
+    }
+
+    pub fn game(&self) -> Option<&Game> {
+        self.book.games.iter().find(|g| Some(g.id) == self.selected)
+    }
+
+    pub fn pending(&self) -> Option<u64> {
+        self.pending
+            .iter()
+            .rev()
+            .find_map(|(&id, wait)| wait.from_console.then_some(id))
+    }
+
+    pub fn select(&mut self, id: u64) {
+        self.selected = Some(id);
+        self.details(id, false);
+    }
+
+    fn send(&self, fetch: impl FnOnce() -> Event + Send + 'static) {
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send_blocking(fetch());
+        });
+    }
+
+    fn details(&mut self, id: u64, steam: bool) {
+        if self.book.complete(id) || self.loading.len() >= MAX_LOOKUPS || !self.loading.insert(id) {
+            return;
+        }
+        let account = self.account;
+        self.send(move || Event::Details(id, api::scoreboard(id, account, steam)));
+    }
+
+    fn history(&mut self) {
+        if !self.refreshing {
+            self.refreshing = true;
+            self.next_history = Instant::now() + HISTORY_INTERVAL;
+            let account = self.account;
+            self.send(move || Event::History(api::history(account)));
+        }
+    }
+
+    pub fn refresh(&mut self) {
+        if self.refreshing {
+            return;
+        }
+        self.history();
+        if let Some(id) = self.selected {
+            self.details(id, false);
+        }
+        if let Some(id) = self.pending() {
+            self.details(id, false);
+        }
+        let mut ids = vec![self.account];
+        if let Some(game) = self.game() {
+            ids.extend(
+                game.players()
+                    .iter()
+                    .filter(|p| p.account != self.account)
+                    .map(|p| p.account),
+            );
+        }
+        self.send(move || Event::Names(api::profiles(&ids)));
+    }
+
+    fn tick(&mut self, finished: Option<u64>, hints: Vec<u64>) {
+        let now = Instant::now();
+        let latest = self.book.games.first().map_or(0, |g| g.id);
+        for id in hints {
+            if id >= latest && !self.book.complete(id) {
+                self.pending
+                    .entry(id)
+                    .or_insert_with(|| Pending::new(now, false));
+            }
+        }
+        if let Some(id) = finished
+            && id >= latest
+            && !self.book.complete(id)
+        {
+            self.pending.insert(id, Pending::new(now, true));
+        }
+        self.pending.retain(|_, wait| {
+            let timeout = if wait.from_console { 3600 } else { 60 };
+            now.duration_since(wait.since).as_secs() < timeout
+        });
+        if self.loading.len() < MAX_LOOKUPS
+            && let Some((id, steam)) = next_lookup(&mut self.pending, &self.loading, now)
+        {
+            self.details(id, steam);
+        }
+        if now >= self.next_history {
+            self.history();
+        }
+    }
+
+    pub fn apply(&mut self, event: Event, local: &Local) -> bool {
+        let previous = self.book.games.first().map(|g| g.id);
+        match event {
+            Event::Tick {
+                source,
+                finished,
+                hints,
+            } => {
+                let before = (
+                    self.source,
+                    self.pending(),
+                    self.refreshing,
+                    self.loading.len(),
+                );
+                self.source = source;
+                self.tick(finished, hints);
+                return before
+                    != (
+                        self.source,
+                        self.pending(),
+                        self.refreshing,
+                        self.loading.len(),
+                    );
+            }
+            Event::History(result) => {
+                self.refreshing = false;
+                self.offline = result.is_err();
+                let Ok(games) = result else {
+                    return true;
+                };
+                self.book.merge(games);
+                self.failed.clear();
+            }
+            Event::Details(id, result) => {
+                self.loading.remove(&id);
+                if let Ok(game) = result {
+                    self.failed.remove(&id);
+                    let ids = game.players().iter().map(|p| p.account).collect::<Vec<_>>();
+                    self.send(move || Event::Names(api::profiles(&ids)));
+                    self.book.merge([game]);
+                } else {
+                    self.failed.insert(id);
+                }
+            }
+            Event::Names(result) => {
+                let Ok(profiles) = result else {
+                    return false;
+                };
+                self.book
+                    .names
+                    .extend(profiles.into_iter().map(|p| (p.account, p.name)));
+            }
+        }
+        let latest = self.book.games.first().map(|g| g.id);
+        if self.game().is_none() || previous != latest {
+            self.selected = latest;
+        }
+        self.pending
+            .retain(|&id, _| Some(id) >= latest && !self.book.complete(id));
+        if let Some(id) = self.selected
+            && !self.failed.contains(&id)
+            && !self.pending.contains_key(&id)
+        {
+            self.details(id, false);
+        }
+        self.save_error = local
+            .save(&format!("{}.json", self.account), &self.book)
+            .is_err();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Player, Team};
+
+    #[test]
+    fn late_profile_refresh_preserves_scoreboard_and_newer_matches() {
+        let me = Player {
+            account: 1,
+            hero: 6,
+            team: Team::Amber,
+            kills: 8,
+            deaths: 1,
+            assists: 4,
+            souls: 32000,
+            last_hits: 5,
+            damage: Some(35000),
+            healing: None,
+        };
+        let summary = Game {
+            id: 2,
+            start: 200,
+            duration: 123,
+            winner: Team::Amber,
+            mode: 1,
+            me: me.clone(),
+            roster: None,
+        };
+        let mut book = Library::default();
+        book.merge([Game {
+            roster: Some(vec![me]),
+            ..summary.clone()
+        }]);
+        book.merge([Game {
+            id: 1,
+            start: 100,
+            ..summary.clone()
+        }]);
+        book.merge([summary.clone(), summary]);
+        assert_eq!(book.games.iter().map(|g| g.id).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(book.games[0].players()[0].kills, 8);
+    }
+
+    #[test]
+    fn console_has_priority_and_every_helper_gets_a_turn() {
+        let now = Instant::now();
+        let mut pending: BTreeMap<_, _> =
+            (2..=13).map(|id| (id, Pending::new(now, false))).collect();
+        pending.insert(1, Pending::new(now, true));
+        let loading = HashSet::<u64>::new();
+        let lookups: Vec<_> = (0..20)
+            .filter_map(|s| {
+                let current = now + SECOND * s;
+                next_lookup(&mut pending, &loading, current)
+            })
+            .collect();
+        assert_eq!(lookups[0], (1, false));
+        assert_eq!(
+            lookups
+                .iter()
+                .map(|&(id, _)| id)
+                .collect::<HashSet<_>>()
+                .len(),
+            13
+        );
+        assert!(lookups.contains(&(1, true)));
+        assert!(!lookups.iter().any(|(id, steam)| *id != 1 && *steam));
+    }
+
+    #[test]
+    fn finished_game_checks_now_then_uses_steam_once() {
+        let start = Instant::now();
+        let mut pending = Pending::new(start, true);
+        let lookups: Vec<_> = (0..180)
+            .filter_map(|s| pending.request(start + SECOND * s).map(|steam| (s, steam)))
+            .collect();
+        assert_eq!(lookups[0], (0, false));
+        assert_eq!(
+            lookups
+                .iter()
+                .filter(|(_, steam)| *steam)
+                .collect::<Vec<_>>(),
+            [&(12, true)]
+        );
+    }
+}

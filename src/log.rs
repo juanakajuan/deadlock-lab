@@ -1,0 +1,136 @@
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::{collections::HashSet, fs::File, num::NonZeroU64, path::Path, time::SystemTime};
+
+#[derive(Default)]
+pub struct MatchLog {
+    cursor: Cursor,
+    seen: HashSet<u64>,
+}
+
+#[derive(Default)]
+struct Cursor {
+    created: Option<SystemTime>,
+    offset: u64,
+    tail: Vec<u8>,
+    active: Option<u64>,
+}
+
+impl MatchLog {
+    pub fn poll(&mut self, path: &Path) -> io::Result<Vec<u64>> {
+        let mut file = match File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.cursor = Cursor::default();
+                return Ok(Vec::new());
+            }
+            Err(e) => return Err(e),
+        };
+
+        // A truncated log can grow past the old offset between polls.
+        let old = &self.cursor;
+        let metadata = file.metadata()?;
+        let mut next = Cursor {
+            created: metadata.created().ok(),
+            ..Cursor::default()
+        };
+        let overlap = old.tail.len() as u64;
+        file.seek(SeekFrom::Start(old.offset - overlap))?;
+        (&mut file).take(overlap).read_to_end(&mut next.tail)?;
+        if next.created == old.created && next.tail == old.tail {
+            next.offset = old.offset;
+            next.active = old.active;
+        } else {
+            file.rewind()?;
+            next.tail.clear();
+        }
+
+        let mut reader = BufReader::new(file.take(metadata.len().saturating_sub(next.offset)));
+        let mut ids = Vec::new();
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let n = reader.read_until(b'\n', &mut line)?;
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            next.offset += n as u64;
+            next.tail.extend_from_slice(&line[n.saturating_sub(256)..]);
+            next.tail.drain(..next.tail.len().saturating_sub(256));
+            ids.extend(completed(&line, &mut next.active));
+        }
+        self.cursor = next;
+        ids.retain(|id| self.seen.insert(*id));
+        Ok(ids)
+    }
+}
+
+fn completed(line: &[u8], active: &mut Option<u64>) -> Option<u64> {
+    let text = String::from_utf8_lossy(line);
+    let mut words = text.split_ascii_whitespace().rev();
+    let (action, id) = match (words.next()?, words.next()?, words.next()?) {
+        ("(8)", "PostGame", "OnGameStateChanged:") => return active.take(),
+        (action @ ("created" | "destroyed"), id, "Match") => (action, id),
+        _ => return None,
+    };
+    let id = id.parse::<NonZeroU64>().ok()?.get();
+    let ("for", lobby, "Lobby") = (words.next()?, words.next()?, words.next()?) else {
+        return None;
+    };
+    lobby.parse::<u64>().ok()?;
+    if action == "created" {
+        *active = Some(id);
+        return None;
+    }
+    if *active == Some(id) {
+        *active = None;
+    }
+    Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, io::Write, path::PathBuf};
+
+    fn fixture(case: &str) -> io::Result<(File, PathBuf)> {
+        let path = std::env::temp_dir().join(format!("match-log-{}-{case}", std::process::id()));
+        Ok((File::create_new(&path)?, path))
+    }
+
+    #[test]
+    fn postgame_precedes_destruction() -> io::Result<()> {
+        let (mut file, path) = fixture("append")?;
+        let mut log = MatchLog::default();
+        file.write_all(b"\xff 12/31 00:01:02 Lobby 6 for Match 90 destroyed\r\n")?;
+        writeln!(file, "Lobby 8 for Match 14 destroyed")?;
+        file.write_all(b"Lobby 4 for Match 31 created\r\nOnGameStateChanged: PostGa")?;
+        assert_eq!(log.poll(&path)?, [90, 14]);
+        file.write_all(b"me (8)\r\n")?;
+        assert_eq!(log.poll(&path)?, [31]);
+        writeln!(file, "Lobby 4 for Match 31 destroyed")?;
+        assert!(log.poll(&path)?.is_empty());
+        fs::remove_file(path)
+    }
+
+    #[test]
+    fn rewrites_reset_active_but_not_seen() -> io::Result<()> {
+        let (mut file, path) = fixture("rewrite")?;
+        let mut log = MatchLog::default();
+        writeln!(file, "Lobby 1 for Match 33 created")?;
+        drop(file);
+        assert!(log.poll(&path)?.is_empty());
+        fs::write(
+            &path,
+            "OnGameStateChanged: PostGame (8)\nLobby 2 for Match 72 destroyed\n",
+        )?;
+        assert_eq!(log.poll(&path)?, [72]);
+        fs::write(
+            &path,
+            "Lobby 2 for Match 72 destroyed\nLobby 5 for Match 47 destroyed\n",
+        )?;
+        assert_eq!(log.poll(&path)?, [47]);
+        fs::remove_file(&path)?;
+        assert!(log.poll(&path)?.is_empty());
+        Ok(())
+    }
+}

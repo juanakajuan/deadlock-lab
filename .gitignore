@@ -1,0 +1,9 @@
+/target
+/.audit/
+/.venv/
+/assets/*
+!/assets/chevron.svg
+!/assets/clock.svg
+!/assets/copy.svg
+!/assets/crown.svg
+!/assets/refresh.svg

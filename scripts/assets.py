@@ -1,0 +1,81 @@
+"""Refresh the bundled artwork with Python 3 and Pillow. Run from the project root."""
+
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+from urllib.request import Request, urlopen
+import json
+from math import cos, sin, pi
+from PIL import Image, ImageOps, ImageDraw
+
+ROOT = Path("assets")
+ROOT.mkdir(exist_ok=True)
+API = "https://api.deadlock-api.com/v1/assets/"
+CDN = "https://assets-bucket.deadlock-api.com/assets-api-res/images/"
+
+
+def fetch(url):
+    with urlopen(Request(url, headers={"User-Agent": "DeadlockLab/0.1"}), timeout=30) as response:
+        return response.read()
+
+
+def picture(url):
+    return Image.open(BytesIO(fetch(url))).convert("RGBA")
+
+
+def backdrop():
+    image = picture(CDN + "main_menu/bg_city.webp")
+    city = ImageOps.fit(image, (1370, 420))
+    canvas = ImageOps.colorize(city.convert("L"), "#10100f", "#646059").convert("RGBA")
+    draw = ImageDraw.Draw(canvas, "RGBA")
+    gold = (196, 172, 124)
+    x, y = 1030, 237
+    for radius, weight in [(212, 2), (225, 4), (232, 2), (261, 1)]:
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), outline=gold, width=weight)
+    for i in range(120):
+        theta = i * pi / 60
+        def point(radius):
+            return x + radius * sin(theta), y + radius * cos(theta)
+        draw.line([point(231), point(255 if i % 5 == 0 else 240)], fill=gold, width=2)
+        if i % 10 == 0:
+            draw.line([point(0), point(212)], fill=gold, width=3)
+    canvas = Image.blend(Image.new("RGBA", canvas.size, "#1c1c1c"), canvas, .68)
+    fade = Image.new("L", (canvas.width, 1))
+    fade.putdata([min(255, int((i / 795)**1.6 * 255)) for i in range(canvas.width)])
+    canvas.putalpha(fade.resize(canvas.size))
+    canvas.save(ROOT / "city.webp", quality=93)
+
+
+def hero(data):
+    art = data["images"]
+    card = picture(art["icon_hero_card_webp"])
+    card.save(ROOT / f'{data["id"]}.webp', quality=95)
+    small = picture(art["icon_image_small_webp"])
+    small.save(ROOT / f'{data["id"]}-small.webp', quality=95)
+
+
+if __name__ == "__main__":
+    roster = [h for h in json.loads(fetch(API + "heroes")) if h["player_selectable"] or not h["in_development"]]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(hero, roster))
+    names = {h["id"]: h["name"] for h in roster}
+    (ROOT / "heroes.json").write_text(json.dumps(names, indent=2, ensure_ascii=False) + "\n")
+    fonts = json.loads(fetch(API + "fonts"))
+    for file in ["reaver-bold.otf", "radiance-regular.otf", "radiance-semibold.otf"]:
+        (ROOT / file).write_bytes(fetch(fonts[file]))
+    eye = picture(CDN + "main_menu/logo_icon.png")
+    eye.thumbnail((144, 144), Image.Resampling.LANCZOS)
+    eye.save(ROOT / "eye.png")
+    for path, color, name in [
+        ("hud/core/team1_icon.png", "#efb561", "amber"),
+        ("hud/core/team2_icon.png", "#94c2fb", "sapphire"),
+    ]:
+        icon = picture(CDN + path)
+        icon.thumbnail((144, 144))
+        result = Image.new("RGBA", icon.size, color)
+        result.putalpha(icon.getchannel("A"))
+        result.save(ROOT / f"{name}.png")
+    for attr in ["heart", "playerdmg", "kill", "souls"]:
+        url = f"https://assets-bucket.deadlock-api.com/assets-api-res/icons/post_game/attributes/icon_{attr}.svg"
+        (ROOT / f"{attr}.svg").write_bytes(fetch(url))
+    backdrop()

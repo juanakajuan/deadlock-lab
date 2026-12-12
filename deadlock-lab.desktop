@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Deadlock Lab
+Exec=deadlock-lab
+Icon=deadlock-lab
+Categories=Game;
