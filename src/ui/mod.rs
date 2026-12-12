@@ -155,6 +155,7 @@ pub struct Tracker {
     details_scroll: ScrollHandle,
     history_glide: Option<Glide>,
     details_glide: Option<Glide>,
+    scrollbar_drag: Option<scroll::ScrollbarDrag>,
     copied: Option<Instant>,
 }
 
@@ -176,6 +177,7 @@ impl Tracker {
             details_scroll: ScrollHandle::new(),
             history_glide: None,
             details_glide: None,
+            scrollbar_drag: None,
         };
         if let Some(id) = tracker.local.account() {
             tracker.connect(id, cx);
@@ -220,6 +222,7 @@ impl Tracker {
 
     fn reset_selection(&mut self) {
         self.filter = Filter::All;
+        self.scrollbar_drag = None;
         self.history_glide = None;
         self.details_glide = None;
         self.history_scroll
@@ -396,6 +399,7 @@ impl Tracker {
                         )
                         .child(icon("chevron.svg", 16., MUTED))
                         .on_click(cx.listener(|v, _, _, cx| {
+                            v.scrollbar_drag = None;
                             v.account = Some(AccountEntry::default());
                             cx.notify();
                         })),
@@ -467,13 +471,7 @@ impl Render for Tracker {
                 )
             })
             .when(self.feed.is_some() && self.account.is_none(), |root| {
-                // Listen above both panes before GPUI applies its default wheel movement.
-                root.child(
-                    div()
-                        .absolute()
-                        .size_full()
-                        .on_scroll_wheel(cx.listener(Self::wheel)),
-                )
+                root.child(self.scroll_overlay(cx))
             })
             .when_some(self.account.as_ref(), |root, entry| {
                 root.child(self.account_dialog(entry, cx))
