@@ -86,8 +86,8 @@ impl Scrollbar {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Pane {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pane {
     History,
     Details,
 }

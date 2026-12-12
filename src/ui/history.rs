@@ -262,7 +262,7 @@ impl Tracker {
                                     .min_w_0()
                                     .truncate(),
                             )
-                            .when_some(game.me.award, |r, award| r.child(badge(award.label()))),
+                            .when_some(game.me.award, |r, award| r.child(award_badge(award))),
                     )
                     .child(
                         row()

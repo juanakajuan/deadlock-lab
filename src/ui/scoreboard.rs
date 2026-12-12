@@ -331,8 +331,8 @@ impl Tracker {
                     r.child(
                         badges
                             .flex_none()
-                            .when(mine, |b| b.child(badge("YOU")))
-                            .when_some(p.award, |b, award| b.child(badge(award.label()))),
+                            .when(mine, |b| b.child(styled_badge("YOU", BadgeTone::Identity)))
+                            .when_some(p.award, |b, award| b.child(award_badge(award))),
                     )
                 });
             row()
