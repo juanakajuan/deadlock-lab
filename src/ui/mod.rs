@@ -1,5 +1,8 @@
 mod history;
 mod scoreboard;
+mod scroll;
+
+use scroll::Glide;
 
 use std::{
     collections::HashMap,
@@ -148,8 +151,10 @@ pub struct Tracker {
     account: Option<AccountEntry>,
     filter: Filter,
     sort: Sort,
-    history_scroll: ScrollHandle,
+    history_scroll: UniformListScrollHandle,
     details_scroll: ScrollHandle,
+    history_glide: Option<Glide>,
+    details_glide: Option<Glide>,
     copied: Option<Instant>,
 }
 
@@ -167,8 +172,10 @@ impl Tracker {
             filter: Filter::All,
             sort: Sort::default(),
             copied: None,
-            history_scroll: ScrollHandle::new(),
+            history_scroll: UniformListScrollHandle::new(),
             details_scroll: ScrollHandle::new(),
+            history_glide: None,
+            details_glide: None,
         };
         if let Some(id) = tracker.local.account() {
             tracker.connect(id, cx);
@@ -213,7 +220,10 @@ impl Tracker {
 
     fn reset_selection(&mut self) {
         self.filter = Filter::All;
-        self.history_scroll.set_offset(Point::default());
+        self.history_glide = None;
+        self.details_glide = None;
+        self.history_scroll
+            .scroll_to_item_strict(0, ScrollStrategy::Top);
         self.details_scroll.set_offset(Point::default());
         self.copied = None;
     }
@@ -280,7 +290,9 @@ impl Tracker {
                     if let Some(game) = games.get(index) {
                         feed.select(game.id);
                         self.copied = None;
-                        self.history_scroll.scroll_to_item(index);
+                        self.history_glide = None;
+                        self.details_glide = None;
+                        self.reveal_history_row(index);
                         self.details_scroll.set_offset(Point::default());
                     }
                 }
@@ -426,6 +438,12 @@ impl Tracker {
 
 impl Render for Tracker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Glide::advance(
+            &mut self.history_glide,
+            &self.history_scroll.0.borrow().base_handle,
+            window,
+        );
+        Glide::advance(&mut self.details_glide, &self.details_scroll, window);
         let viewport = window.viewport_size();
         let compact = viewport.width < px(COMPACT_WIDTH);
         column()
@@ -446,6 +464,15 @@ impl Render for Tracker {
                         .w_full()
                         .child(self.history(feed, compact, cx))
                         .child(self.details(feed, viewport, cx)),
+                )
+            })
+            .when(self.feed.is_some() && self.account.is_none(), |root| {
+                // Listen above both panes before GPUI applies its default wheel movement.
+                root.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .on_scroll_wheel(cx.listener(Self::wheel)),
                 )
             })
             .when_some(self.account.as_ref(), |root, entry| {

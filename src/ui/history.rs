@@ -1,5 +1,9 @@
 use super::*;
 use chrono::Local;
+use std::ops::Range;
+
+const ROW_HEIGHT: Pixels = px(74.);
+const ROW_GAP: Pixels = px(7.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Filter {
@@ -87,89 +91,36 @@ impl Tracker {
                         )
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.filter = filter;
-                            v.history_scroll.set_offset(Point::default());
+                            v.history_glide = None;
+                            v.history_scroll
+                                .scroll_to_item_strict(0, ScrollStrategy::Top);
                             cx.notify();
                         }))
                 }),
             );
-        let rows = games
+        let indices = games
             .iter()
-            .filter(|g| self.filter.includes(g))
-            .map(|game| {
-                let id = game.id;
-                let selected = feed.selected == Some(id);
-                row()
-                    .id(("game", id))
-                    .relative()
-                    .w_full()
-                    .flex_none()
-                    .overflow_hidden()
-                    .h(px(74.))
-                    .cursor_pointer()
-                    .rounded(px(8.))
-                    .gap(px(13.))
-                    .bg(rgb(if selected { 0x2e2c28 } else { 0x202020 }))
-                    .border_1()
-                    .border_color(rgb(if selected { 0x938267 } else { 0x292929 }))
-                    .when(!selected, |r| r.hover(|s| s.bg(rgb(0x2a2a2a))))
-                    .child(
-                        div()
-                            .relative()
-                            .w(px(62.))
-                            .h_full()
-                            .flex_none()
-                            .overflow_hidden()
-                            .bg(rgb(if game.won() { 0x283730 } else { 0x3c2c2b }))
-                            .child(
-                                portrait(game.me.hero, false)
-                                    .absolute()
-                                    .w(px(64.))
-                                    .h(px(87.))
-                                    .top(px(2.)),
-                            )
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .top_0()
-                                    .h_full()
-                                    .w(px(3.))
-                                    .bg(rgb(game.tint())),
-                            ),
-                    )
-                    .child(
-                        column()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(5.))
-                            .child(
-                                text(hero_name(game.me.hero), 17., TEXT)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate(),
-                            )
-                            .child(
-                                row()
-                                    .gap(px(7.))
-                                    .child(text(game.outcome(), 14., game.tint()))
-                                    .child(text(duration(game.duration), 13., MUTED)),
-                            ),
-                    )
-                    .child(
-                        column()
-                            .items_end()
-                            .pr(px(13.))
-                            .gap(px(5.))
-                            .child(text(game.kda(), 16., TEXT).font_weight(FontWeight::SEMIBOLD))
-                            .child(text(ago(game, now), 13., MUTED)),
-                    )
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.feed.as_mut().unwrap().select(id);
-                        v.copied = None;
-                        v.details_scroll.set_offset(Point::default());
-                        cx.notify();
-                    }))
-            })
+            .enumerate()
+            .filter_map(|(i, game)| self.filter.includes(game).then_some(i))
             .collect::<Vec<_>>();
+        let empty = indices.is_empty() && !games.is_empty();
+        let list = uniform_list(
+            "matches",
+            indices.len(),
+            cx.processor(move |view, range: Range<usize>, _, cx| {
+                let feed = view.feed.as_ref().unwrap();
+                range
+                    .map(|i| {
+                        Self::history_row(&feed.book.games[indices[i]], feed.selected, now, cx)
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(self.history_scroll.clone())
+        .flex_1()
+        .min_h_0()
+        .px(px(pad - 6.))
+        .pb(px(16.) - ROW_GAP);
 
         column()
             .flex_none()
@@ -194,20 +145,100 @@ impl Tracker {
                         c.child(form(&games[..games.len().min(20)]))
                     }),
             )
+            .when(empty, |c| {
+                c.child(text("No matches in this filter.", 15., MUTED).mx_auto())
+            })
+            .child(list)
+    }
+
+    pub(super) fn reveal_history_row(&self, index: usize) {
+        let top = (ROW_HEIGHT + ROW_GAP) * index;
+        let scroll = self.history_scroll.0.borrow();
+        let handle = &scroll.base_handle;
+        let mut offset = handle.offset();
+        let height = handle.bounds().size.height;
+        if top < -offset.y {
+            offset.y = -top;
+        } else if top + ROW_HEIGHT > height - offset.y {
+            offset.y = height - top - ROW_HEIGHT;
+        }
+        handle.set_offset(offset);
+    }
+
+    fn history_row(game: &Game, selected: Option<u64>, now: i64, cx: &Context<Self>) -> Div {
+        let id = game.id;
+        let selected = selected == Some(id);
+        let card = row()
+            .id(("game", id))
+            .relative()
+            .w_full()
+            .flex_none()
+            .overflow_hidden()
+            .h(ROW_HEIGHT)
+            .cursor_pointer()
+            .rounded(px(8.))
+            .gap(px(13.))
+            .bg(rgb(if selected { 0x2e2c28 } else { 0x202020 }))
+            .border_1()
+            .border_color(rgb(if selected { 0x938267 } else { 0x292929 }))
+            .when(!selected, |r| r.hover(|s| s.bg(rgb(0x2a2a2a))))
+            .child(
+                div()
+                    .relative()
+                    .w(px(62.))
+                    .h_full()
+                    .flex_none()
+                    .overflow_hidden()
+                    .bg(rgb(if game.won() { 0x283730 } else { 0x3c2c2b }))
+                    .child(
+                        portrait(game.me.hero, false)
+                            .absolute()
+                            .w(px(64.))
+                            .h(px(87.))
+                            .top(px(2.)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .h_full()
+                            .w(px(3.))
+                            .bg(rgb(game.tint())),
+                    ),
+            )
             .child(
                 column()
-                    .id("matches")
-                    .overflow_y_scroll()
-                    .track_scroll(&self.history_scroll)
                     .flex_1()
-                    .min_h_0()
-                    .px(px(pad - 6.))
-                    .pb(px(16.))
-                    .gap(px(7.))
-                    .when(rows.is_empty() && !games.is_empty(), |c| {
-                        c.child(text("No matches in this filter.", 15., MUTED).mx_auto())
-                    })
-                    .children(rows),
+                    .min_w_0()
+                    .gap(px(5.))
+                    .child(
+                        text(hero_name(game.me.hero), 17., TEXT)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate(),
+                    )
+                    .child(
+                        row()
+                            .gap(px(7.))
+                            .child(text(game.outcome(), 14., game.tint()))
+                            .child(text(duration(game.duration), 13., MUTED)),
+                    ),
             )
+            .child(
+                column()
+                    .items_end()
+                    .pr(px(13.))
+                    .gap(px(5.))
+                    .child(text(game.kda(), 16., TEXT).font_weight(FontWeight::SEMIBOLD))
+                    .child(text(ago(game, now), 13., MUTED)),
+            )
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.feed.as_mut().unwrap().select(id);
+                v.copied = None;
+                v.details_glide = None;
+                v.details_scroll.set_offset(Point::default());
+                cx.notify();
+            }));
+        div().w_full().pb(ROW_GAP).child(card)
     }
 }
