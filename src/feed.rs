@@ -370,6 +370,7 @@ mod tests {
             last_hits: 5,
             damage: Some(35000),
             healing: None,
+            award: None,
         };
         let summary = Game {
             id: 2,

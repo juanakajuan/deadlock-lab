@@ -6,6 +6,12 @@ pub enum Team {
     Sapphire,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Award {
+    Mvp,
+    KeyPlayer,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     pub account: u32,
@@ -18,6 +24,7 @@ pub struct Player {
     pub last_hits: u32,
     pub damage: Option<u32>,
     pub healing: Option<u32>,
+    pub award: Option<Award>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::model::{Game, Player, Profile, Team};
+use crate::model::{Award, Game, Player, Profile, Team};
 
 fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
     Ok(ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
@@ -73,6 +73,7 @@ struct Line {
     net_worth: u32,
     last_hits: u32,
     stats: Option<Vec<Stats>>,
+    mvp_rank: Option<u32>,
 }
 
 impl Line {
@@ -89,6 +90,11 @@ impl Line {
             last_hits: self.last_hits,
             damage: last.and_then(|s| s.player_damage),
             healing: last.and_then(|s| s.player_healing),
+            award: match self.mvp_rank {
+                Some(1) => Some(Award::Mvp),
+                Some(2 | 3) => Some(Award::KeyPlayer),
+                _ => None,
+            },
         }
     }
 }
@@ -198,6 +204,27 @@ mod tests {
         );
         assert_eq!((game.me.damage, game.me.healing), (None, None));
         assert!(game.roster.is_none());
+    }
+
+    #[test]
+    fn only_top_three_ranks_receive_awards() {
+        let mut row = json!({
+            "account_id": 4, "team": 0, "hero_id": 1, "kills": 2, "deaths": 3,
+            "assists": 4, "net_worth": 2000, "last_hits": 15
+        });
+        let player = |row| serde_json::from_value::<Line>(row).unwrap().player();
+        assert_eq!(player(row.clone()).award, None);
+        for (rank, expected) in [
+            (None, None),
+            (Some(0), None),
+            (Some(1), Some(Award::Mvp)),
+            (Some(2), Some(Award::KeyPlayer)),
+            (Some(3), Some(Award::KeyPlayer)),
+            (Some(4), None),
+        ] {
+            row["mvp_rank"] = json!(rank);
+            assert_eq!(player(row.clone()).award, expected, "rank {rank:?}");
+        }
     }
 
     #[test]
