@@ -65,6 +65,8 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
+Run `cargo test --locked --test no_comments` to check all Rust files under `src/`. The lint allows Rust docs, legal headers, issue and RFC links, and reviewed comments about external behavior. `tests/no_comments.rs` matches each reviewed comment by exact path and text.
+
 To test the direct lookup, set `DEADLOCK_ACCOUNT` and `DEADLOCK_MATCH` to your numeric account and a published match you played. Run `cargo test --locked without_profile_history -- --ignored`. The two tests simulate a console end event and an ingest update with a stale console. Both ignore profile history and check the live scoreboard. Neither measures the time Valve takes to publish a new match.
 
 ## Artwork

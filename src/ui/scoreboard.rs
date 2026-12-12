@@ -136,17 +136,14 @@ impl Tracker {
                     .to_string()
             })
             .unwrap_or_default();
-        let mode = match game.mode {
-            1 => "Standard",
-            4 => "Street Brawl",
-            _ => "Deadlock",
-        };
         let width = if compact { 164. } else { 200. };
         let pad = if compact { 18. } else { 26. };
         let me = &game.me;
         let meta = row()
             .gap(px(10.))
-            .child(text(mode, 14., 0xcac7be).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                text(mode_label(game.game_mode()), 14., 0xcac7be).font_weight(FontWeight::SEMIBOLD),
+            )
             .child(divider().h(px(12.)))
             .child(
                 row()
@@ -549,6 +546,7 @@ mod tests {
             duration: 123,
             winner: Team::Amber,
             mode: 1,
+            match_mode: None,
             roster: Some(vec![mvp, me.clone()]),
             awards_checked: true,
             me,
