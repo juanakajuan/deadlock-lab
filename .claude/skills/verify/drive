@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+cargo build --locked
+bin=$(realpath "${CARGO_TARGET_DIR:-target}/debug/deadlock-lab")
+mkdir -p .audit
+proof=$(mktemp -d "$PWD/.audit/verify.XXXXXXXX")
+echo "Evidence: $proof"
+exec > >(tee "$proof/actions.log") 2>&1
+scratch=$(mktemp -d)
+cleanup() {
+    set +e
+    for pid in "${app:-}" "${server:-}"; do
+        [[ $pid ]] || continue
+        kill "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+    done
+    rm -r -- "$scratch"
+    echo "Closed private display and app; evidence: $proof"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY DBUS_SESSION_BUS_ADDRESS XAUTHORITY DEADLOCK_ACCOUNT DEADLOCK_LOG
+export HOME=$scratch XDG_RUNTIME_DIR=$scratch XDG_DATA_HOME=$scratch/data
+export XDG_CONFIG_HOME=$scratch/config XDG_CACHE_HOME=$scratch/cache
+if [[ -d $PWD/.audit/x/usr/bin ]]; then
+    export PATH="$PWD/.audit/x/usr/bin:$PATH" LD_LIBRARY_PATH="$PWD/.audit/x/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export VK_DRIVER_FILES="$PWD/.audit/x/usr/share/vulkan/icd.d/lvp_icd.json" TESSDATA_PREFIX="$PWD/.audit/x"
+fi
+export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/usr/share/vulkan/icd.d/lvp_icd.json}
+[[ -r $VK_DRIVER_FILES ]] || { echo "Set VK_DRIVER_FILES to the Lavapipe ICD manifest"; exit 1; }
+data=$XDG_DATA_HOME/deadlock-lab
+Xvfb -displayfd 1 -nolisten tcp -screen 0 1440x1024x24 >"$scratch/display" 2>"$proof/x.log" &
+server=$!
+for i in {1..100}; do
+    [[ -s $scratch/display ]] && break
+    sleep .05
+done
+read -r number <"$scratch/display"
+[[ $number =~ ^[0-9]+$ ]]
+export DISPLAY=:$number
+"$bin" >"$proof/app.log" 2>&1 &
+app=$!
+for i in {1..150}; do
+    kill -0 "$app"
+    if win=$(xdotool search --all --onlyvisible --pid "$app" --name '^Deadlock Lab$' 2>/dev/null); then break; fi
+    sleep .1
+done
+doctor() {
+    kill -0 "$server" "$app"
+    [[ $(readlink "/proc/$app/exe") == "$bin" ]]
+    [[ $(xdotool getwindowpid "$win") == "$app" ]]
+    [[ $(xdotool getwindowname "$win") == 'Deadlock Lab' ]]
+    echo "Deadlock Lab pid=$app display=$DISPLAY window=$win binary=$bin data=$data"
+}
+doctor
+xdotool windowfocus "$win"
+snap() {
+    import -window "$win" "$proof/$1.png"
+}
+expect_text() {
+    for i in {1..20}; do
+        snap "$1"
+        tesseract "$proof/$1.png" "$proof/$1" --psm 11 2>>"$proof/ocr.log"
+        if grep -Fi -- "$2" "$proof/$1.txt"; then return; fi
+        sleep .15
+    done
+    echo "Missing '$2' in $1"
+    return 1
+}
+click() {
+    xdotool mousemove --window "$win" "$1" "$2" sleep .1 click 1
+}
+word() {
+    snap "$1-${2:-1}-before"
+    local xy
+    xy=$(tesseract "$proof/$1-${2:-1}-before.png" stdout --psm 11 -c tessedit_create_tsv=1 2>>"$proof/ocr.log" |
+        awk -v label="$1" -v nth="${2:-1}" '$12 == label && ++n == nth {print int($7+$9/2), int($8+$10/2)}')
+    [[ $xy ]] || { echo "Cannot locate $1"; return 1; }
+    click "${xy% *}" "${xy#* }"
+}
+expect_text ready 'Track your finished matches'
+exec 3>"$proof/trace.log"
+BASH_XTRACEFD=3
+set -x
+case ${1:-validation} in
+    validation)
+        xdotool key 0
+        expect_text typed '0'
+        grep -Eq '(^|[^0-9])0([^0-9]|$)' "$proof/typed.txt"
+        xdotool key Return
+        expect_text enter 'Enter a numeric Steam ID or friend code'
+        xdotool key BackSpace
+        expect_text cleared 'Friend code or SteamID64'
+        if grep -Fi 'Enter a numeric' "$proof/cleared.txt"; then exit 1; fi
+        word Track 2
+        expect_text button 'Enter a numeric Steam ID or friend code'
+        [[ ! -e $data/account ]]
+        ;;
+    stdin) source /dev/stdin ;;
+    *) exit 2 ;;
+esac
+set +x
