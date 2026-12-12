@@ -18,7 +18,7 @@ use crate::{
     model::{Game, Team},
 };
 
-use history::Filter;
+use history::{Filter, HistorySort, visible_indices};
 use scoreboard::Sort;
 
 const COMPACT_WIDTH: f32 = 1240.;
@@ -120,6 +120,18 @@ fn duration(seconds: u32) -> String {
 }
 
 impl Game {
+    fn mode_name(&self) -> Option<&'static str> {
+        match self.mode {
+            1 => Some("Standard"),
+            4 => Some("Street Brawl"),
+            _ => None,
+        }
+    }
+
+    fn mode_label(&self) -> &'static str {
+        self.mode_name().unwrap_or("Deadlock")
+    }
+
     fn won(&self) -> bool {
         self.winner == self.me.team
     }
@@ -150,6 +162,7 @@ pub struct Tracker {
     focus: FocusHandle,
     account: Option<AccountEntry>,
     filter: Filter,
+    history_sort: HistorySort,
     sort: Sort,
     history_scroll: UniformListScrollHandle,
     details_scroll: ScrollHandle,
@@ -171,6 +184,7 @@ impl Tracker {
             subscription: None,
             account: None,
             filter: Filter::All,
+            history_sort: HistorySort::NewestFirst,
             sort: Sort::default(),
             copied: None,
             history_scroll: UniformListScrollHandle::new(),
@@ -223,10 +237,8 @@ impl Tracker {
     fn reset_selection(&mut self) {
         self.filter = Filter::All;
         self.scrollbar_drag = None;
-        self.history_glide = None;
+        self.scroll_history_to_top();
         self.details_glide = None;
-        self.history_scroll
-            .scroll_to_item_strict(0, ScrollStrategy::Top);
         self.details_scroll.set_offset(Point::default());
         self.copied = None;
     }
@@ -278,20 +290,18 @@ impl Tracker {
             match key.key.as_str() {
                 "r" if modified => feed.refresh(),
                 "up" | "down" => {
-                    let games = feed
-                        .book
-                        .games
+                    let games = &feed.book.games;
+                    let indices = visible_indices(games, self.filter, self.history_sort);
+                    let pos = indices
                         .iter()
-                        .filter(|g| self.filter.includes(g))
-                        .collect::<Vec<_>>();
-                    let pos = games.iter().position(|g| Some(g.id) == feed.selected);
+                        .position(|&i| Some(games[i].id) == feed.selected);
                     let index = match (key.key.as_str(), pos) {
                         ("up", Some(i)) => i.saturating_sub(1),
                         (_, Some(i)) => i + 1,
                         _ => 0,
                     };
-                    if let Some(game) = games.get(index) {
-                        feed.select(game.id);
+                    if let Some(&i) = indices.get(index) {
+                        feed.select(games[i].id);
                         self.copied = None;
                         self.history_glide = None;
                         self.details_glide = None;
