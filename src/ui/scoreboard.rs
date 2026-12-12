@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Award, Player};
+use crate::model::Player;
 use chrono::{DateTime, Local};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,16 +103,6 @@ impl Sort {
         });
         players
     }
-}
-
-fn badge(label: &'static str) -> Div {
-    text(label, 10., GOLD)
-        .font_weight(FontWeight::SEMIBOLD)
-        .px(px(5.))
-        .py(px(1.))
-        .bg(rgb(0x494132))
-        .rounded(px(4.))
-        .flex_none()
 }
 
 fn number(value: Option<u32>) -> String {
@@ -345,12 +335,7 @@ impl Tracker {
                         badges
                             .flex_none()
                             .when(mine, |b| b.child(badge("YOU")))
-                            .when_some(p.award, |b, award| {
-                                b.child(badge(match award {
-                                    Award::Mvp => "MVP",
-                                    Award::KeyPlayer => "Key Player",
-                                }))
-                            }),
+                            .when_some(p.award, |b, award| b.child(badge(award.label()))),
                     )
                 });
             row()
@@ -541,7 +526,8 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
-    use super::{Award, Game, Player, Sort, Stat, Team};
+    use super::{Game, Player, Sort, Stat, Team};
+    use crate::model::Award;
 
     #[test]
     fn reversing_kills_keeps_awards_with_accounts() {

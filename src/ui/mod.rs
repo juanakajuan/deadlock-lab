@@ -88,6 +88,16 @@ fn label(s: impl Into<SharedString>) -> Div {
     text(s, 12., MUTED).font_weight(FontWeight::SEMIBOLD)
 }
 
+fn badge(label: &'static str) -> Div {
+    text(label, 10., GOLD)
+        .font_weight(FontWeight::SEMIBOLD)
+        .px(px(5.))
+        .py(px(1.))
+        .bg(rgb(0x494132))
+        .rounded(px(4.))
+        .flex_none()
+}
+
 fn icon(name: &'static str, size: f32, color: u32) -> Svg {
     svg()
         .path(name)

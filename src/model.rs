@@ -12,6 +12,15 @@ pub enum Award {
     KeyPlayer,
 }
 
+impl Award {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mvp => "MVP",
+            Self::KeyPlayer => "Key Player",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     pub account: u32,
