@@ -15,10 +15,10 @@ use gpui::{prelude::*, *};
 use crate::{
     feed::{Feed, SyncSource},
     local::{Local, account_id},
-    model::{Game, Team},
+    model::{Game, GameMode, Team},
 };
 
-use history::Filter;
+use history::{Filter, visible_indices};
 use scoreboard::Sort;
 
 const COMPACT_WIDTH: f32 = 1240.;
@@ -119,6 +119,13 @@ fn duration(seconds: u32) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+fn mode_label(mode: GameMode) -> SharedString {
+    match mode.label() {
+        std::borrow::Cow::Borrowed(name) => name.into(),
+        std::borrow::Cow::Owned(name) => name.into(),
+    }
+}
+
 impl Game {
     fn won(&self) -> bool {
         self.winner == self.me.team
@@ -150,6 +157,7 @@ pub struct Tracker {
     focus: FocusHandle,
     account: Option<AccountEntry>,
     filter: Filter,
+    mode_filter: Option<GameMode>,
     sort: Sort,
     history_scroll: UniformListScrollHandle,
     details_scroll: ScrollHandle,
@@ -171,6 +179,7 @@ impl Tracker {
             subscription: None,
             account: None,
             filter: Filter::All,
+            mode_filter: None,
             sort: Sort::default(),
             copied: None,
             history_scroll: UniformListScrollHandle::new(),
@@ -222,11 +231,10 @@ impl Tracker {
 
     fn reset_selection(&mut self) {
         self.filter = Filter::All;
+        self.mode_filter = None;
         self.scrollbar_drag = None;
-        self.history_glide = None;
+        self.scroll_history_to_top();
         self.details_glide = None;
-        self.history_scroll
-            .scroll_to_item_strict(0, ScrollStrategy::Top);
         self.details_scroll.set_offset(Point::default());
         self.copied = None;
     }
@@ -278,20 +286,18 @@ impl Tracker {
             match key.key.as_str() {
                 "r" if modified => feed.refresh(),
                 "up" | "down" => {
-                    let games = feed
-                        .book
-                        .games
+                    let games = &feed.book.games;
+                    let indices = visible_indices(games, self.filter, self.mode_filter);
+                    let pos = indices
                         .iter()
-                        .filter(|g| self.filter.includes(g))
-                        .collect::<Vec<_>>();
-                    let pos = games.iter().position(|g| Some(g.id) == feed.selected);
+                        .position(|&i| Some(games[i].id) == feed.selected);
                     let index = match (key.key.as_str(), pos) {
                         ("up", Some(i)) => i.saturating_sub(1),
                         (_, Some(i)) => i + 1,
                         _ => 0,
                     };
-                    if let Some(game) = games.get(index) {
-                        feed.select(game.id);
+                    if let Some(&i) = indices.get(index) {
+                        feed.select(games[i].id);
                         self.copied = None;
                         self.history_glide = None;
                         self.details_glide = None;

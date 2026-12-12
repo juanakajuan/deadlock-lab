@@ -13,13 +13,35 @@ pub(super) enum Filter {
 }
 
 impl Filter {
-    pub(super) fn includes(self, g: &Game) -> bool {
+    fn includes(self, g: &Game) -> bool {
         match self {
             Self::All => true,
             Self::Wins => g.won(),
             Self::Losses => !g.won(),
         }
     }
+}
+
+pub(super) fn visible_indices(
+    games: &[Game],
+    filter: Filter,
+    mode: Option<GameMode>,
+) -> Vec<usize> {
+    games
+        .iter()
+        .enumerate()
+        .filter(|(_, game)| filter.includes(game) && mode.is_none_or(|m| game.game_mode() == m))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn mode_options(games: &[Game]) -> impl Iterator<Item = Option<GameMode>> {
+    let unknown = games
+        .iter()
+        .map(Game::game_mode)
+        .filter(|mode| matches!(mode, GameMode::Other(_)))
+        .collect::<std::collections::BTreeSet<_>>();
+    std::iter::once(None).chain(GameMode::KNOWN.into_iter().chain(unknown).map(Some))
 }
 
 fn ago(game: &Game, now: i64) -> String {
@@ -57,52 +79,69 @@ fn form(games: &[Game]) -> Div {
         )
 }
 
+fn segments() -> Div {
+    row().bg(rgb(BG)).rounded(px(6.)).p(px(3.)).gap(px(1.))
+}
+
+fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
+    let title = title.into();
+    row()
+        .id(title.clone())
+        .justify_center()
+        .h(px(23.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .when(active, |r| r.bg(rgb(0x393939)))
+        .when(!active, |r| r.hover(|s| s.bg(rgb(0x252525))))
+        .child(
+            text(title, 13., if active { TEXT } else { MUTED }).font_weight(FontWeight::SEMIBOLD),
+        )
+}
+
 impl Tracker {
+    pub(super) fn scroll_history_to_top(&mut self) {
+        self.history_glide = None;
+        self.history_scroll
+            .scroll_to_item_strict(0, ScrollStrategy::Top);
+    }
+
     pub(super) fn history(&self, feed: &Feed, compact: bool, cx: &mut Context<Self>) -> Div {
         let games = &feed.book.games;
         let now = Local::now().timestamp();
         let pad = if compact { 14. } else { 20. };
-        let filter = row()
-            .bg(rgb(BG))
-            .rounded(px(6.))
-            .p(px(3.))
-            .gap(px(1.))
-            .children(
-                [
-                    (Filter::All, "All"),
-                    (Filter::Wins, "W"),
-                    (Filter::Losses, "L"),
-                ]
-                .into_iter()
-                .map(|(filter, title)| {
-                    let active = filter == self.filter;
-                    row()
-                        .id(title)
-                        .justify_center()
-                        .h(px(23.))
-                        .w(px(if filter == Filter::All { 33. } else { 27. }))
-                        .rounded(px(4.))
-                        .cursor_pointer()
-                        .when(active, |r| r.bg(rgb(0x393939)))
-                        .when(!active, |r| r.hover(|s| s.bg(rgb(0x252525))))
-                        .child(
-                            text(title, 13., if active { TEXT } else { MUTED })
-                                .font_weight(FontWeight::SEMIBOLD),
-                        )
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.filter = filter;
-                            v.history_glide = None;
-                            v.history_scroll
-                                .scroll_to_item_strict(0, ScrollStrategy::Top);
-                            cx.notify();
-                        }))
-                }),
-            );
-        let indices = games
-            .iter()
-            .enumerate()
-            .filter_map(|(i, game)| self.filter.includes(game).then_some(i))
-            .collect::<Vec<_>>();
+        let filter = segments().children(
+            [
+                (Filter::All, "All"),
+                (Filter::Wins, "W"),
+                (Filter::Losses, "L"),
+            ]
+            .into_iter()
+            .map(|(filter, title)| {
+                segment(title, filter == self.filter)
+                    .w(px(if filter == Filter::All { 33. } else { 27. }))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.filter = filter;
+                        v.scroll_history_to_top();
+                        cx.notify();
+                    }))
+            }),
+        );
+        let modes = segments()
+            .flex_wrap()
+            .gap(px(2.))
+            .children(mode_options(games).map(|mode| {
+                let title = mode.map(mode_label).unwrap_or_else(|| "All modes".into());
+                segment(title, mode == self.mode_filter)
+                    .flex_grow()
+                    .flex_shrink_0()
+                    .px(px(6.))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.mode_filter = mode;
+                        v.scroll_history_to_top();
+                        cx.notify();
+                    }))
+            }));
+        let indices = visible_indices(games, self.filter, self.mode_filter);
         let empty = indices.is_empty() && !games.is_empty();
         let list = uniform_list(
             "matches",
@@ -141,6 +180,7 @@ impl Tracker {
                             .child(heading("Match history", 22.))
                             .child(filter),
                     )
+                    .child(modes)
                     .when(!games.is_empty(), |c| {
                         c.child(form(&games[..games.len().min(20)]))
                     }),
@@ -211,7 +251,7 @@ impl Tracker {
                 column()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(5.))
+                    .gap(px(2.))
                     .child(
                         text(hero_name(game.me.hero), 17., TEXT)
                             .font_weight(FontWeight::SEMIBOLD)
@@ -222,7 +262,8 @@ impl Tracker {
                             .gap(px(7.))
                             .child(text(game.outcome(), 14., game.tint()))
                             .child(text(duration(game.duration), 13., MUTED)),
-                    ),
+                    )
+                    .child(text(mode_label(game.game_mode()), 12., MUTED).truncate()),
             )
             .child(
                 column()
@@ -240,5 +281,134 @@ impl Tracker {
                 cx.notify();
             }));
         div().w_full().pb(ROW_GAP).child(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Filter, mode_options, visible_indices};
+    use crate::model::{Game, GameMode, Player, Team};
+
+    fn game(mode: u32, match_mode: Option<u32>, winner: Team) -> Game {
+        Game {
+            id: 1,
+            start: 0,
+            duration: 0,
+            mode,
+            match_mode,
+            winner,
+            me: Player {
+                account: 1,
+                hero: 1,
+                team: Team::Amber,
+                kills: 0,
+                deaths: 0,
+                assists: 0,
+                souls: 0,
+                last_hits: 0,
+                damage: None,
+                healing: None,
+            },
+            roster: None,
+        }
+    }
+
+    #[test]
+    fn mode_filter_distinguishes_ranked_standard_street_brawl_and_unknown_ids() {
+        let games = [
+            game(4, None, Team::Amber),
+            game(12, None, Team::Amber),
+            game(1, Some(1), Team::Amber),
+            game(1, Some(4), Team::Amber),
+            game(2, Some(4), Team::Amber),
+            game(1, None, Team::Amber),
+            game(4, Some(4), Team::Amber),
+            game(12, None, Team::Amber),
+        ];
+        assert_eq!(
+            mode_options(&games).collect::<Vec<_>>(),
+            [
+                None,
+                Some(GameMode::Standard),
+                Some(GameMode::Ranked),
+                Some(GameMode::StreetBrawl),
+                Some(GameMode::Other(2)),
+                Some(GameMode::Other(12)),
+            ]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::All, None),
+            [0, 1, 2, 3, 4, 5, 6, 7]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::All, Some(GameMode::Standard)),
+            [2, 5]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::All, Some(GameMode::Ranked)),
+            [3]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::All, Some(GameMode::StreetBrawl)),
+            [0, 6]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::All, Some(GameMode::Other(12))),
+            [1, 7]
+        );
+    }
+
+    #[test]
+    fn result_and_mode_filters_intersect() {
+        let games = [
+            game(4, None, Team::Amber),
+            game(4, Some(4), Team::Sapphire),
+            game(1, Some(4), Team::Amber),
+            game(1, Some(4), Team::Sapphire),
+            game(1, Some(1), Team::Sapphire),
+            game(1, None, Team::Amber),
+        ];
+        assert_eq!(visible_indices(&games, Filter::Wins, None), [0, 2, 5]);
+        assert_eq!(visible_indices(&games, Filter::Losses, None), [1, 3, 4]);
+        assert_eq!(
+            visible_indices(&games, Filter::Wins, Some(GameMode::Ranked)),
+            [2]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::Losses, Some(GameMode::Ranked)),
+            [3]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::Wins, Some(GameMode::Standard)),
+            [5]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::Losses, Some(GameMode::Standard)),
+            [4]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::Losses, Some(GameMode::StreetBrawl)),
+            [1]
+        );
+    }
+
+    #[test]
+    fn empty_history_and_empty_intersections_have_no_visible_rows() {
+        assert_eq!(
+            mode_options(&[]).collect::<Vec<_>>(),
+            [
+                None,
+                Some(GameMode::Standard),
+                Some(GameMode::Ranked),
+                Some(GameMode::StreetBrawl),
+            ]
+        );
+        assert!(visible_indices(&[], Filter::All, None).is_empty());
+        let games = [
+            game(4, None, Team::Amber),
+            game(1, Some(4), Team::Sapphire),
+            game(1, Some(1), Team::Amber),
+        ];
+        assert!(visible_indices(&games, Filter::Wins, Some(GameMode::Ranked)).is_empty());
     }
 }
