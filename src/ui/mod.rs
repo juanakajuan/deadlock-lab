@@ -15,7 +15,7 @@ use gpui::{prelude::*, *};
 use crate::{
     feed::{Feed, SyncSource},
     local::{Local, account_id},
-    model::{Game, Team},
+    model::{Game, GameMode, Team},
 };
 
 use history::{Filter, visible_indices};
@@ -119,12 +119,10 @@ fn duration(seconds: u32) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-const KNOWN_MODES: [(u32, &str); 2] = [(1, "Standard"), (4, "Street Brawl")];
-
-fn mode_label(mode: u32) -> SharedString {
-    match KNOWN_MODES.iter().find(|&&(id, _)| id == mode) {
-        Some(&(_, name)) => name.into(),
-        None => format!("Deadlock #{mode}").into(),
+fn mode_label(mode: GameMode) -> SharedString {
+    match mode.label() {
+        std::borrow::Cow::Borrowed(name) => name.into(),
+        std::borrow::Cow::Owned(name) => name.into(),
     }
 }
 
@@ -159,7 +157,7 @@ pub struct Tracker {
     focus: FocusHandle,
     account: Option<AccountEntry>,
     filter: Filter,
-    mode_filter: Option<u32>,
+    mode_filter: Option<GameMode>,
     sort: Sort,
     history_scroll: UniformListScrollHandle,
     details_scroll: ScrollHandle,

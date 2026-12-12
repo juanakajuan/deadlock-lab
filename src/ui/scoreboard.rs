@@ -141,7 +141,9 @@ impl Tracker {
         let me = &game.me;
         let meta = row()
             .gap(px(10.))
-            .child(text(mode_label(game.mode), 14., 0xcac7be).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                text(mode_label(game.game_mode()), 14., 0xcac7be).font_weight(FontWeight::SEMIBOLD),
+            )
             .child(divider().h(px(12.)))
             .child(
                 row()

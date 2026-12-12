@@ -36,6 +36,8 @@ struct Header {
     #[serde(alias = "match_result", deserialize_with = "team")]
     winning_team: Team,
     game_mode: u32,
+    #[serde(default)]
+    match_mode: Option<u32>,
 }
 
 impl Header {
@@ -46,6 +48,7 @@ impl Header {
             duration: self.duration_s,
             winner: self.winning_team,
             mode: self.game_mode,
+            match_mode: self.match_mode,
             me,
             roster,
         }
@@ -193,11 +196,59 @@ mod tests {
         assert_eq!(games.len(), 1);
         let game = &games[0];
         assert_eq!(
-            (game.mode, game.winner, game.me.team),
-            (3, Team::Sapphire, Team::Amber)
+            (game.mode, game.match_mode, game.winner, game.me.team),
+            (3, Some(9), Team::Sapphire, Team::Amber)
         );
         assert_eq!((game.me.damage, game.me.healing), (None, None));
         assert!(game.roster.is_none());
+    }
+
+    #[test]
+    fn history_and_scoreboard_decode_optional_match_mode() {
+        let ranked_row = json!({
+            "account_id": 5, "match_id": 100, "hero_id": 7, "start_time": 100,
+            "game_mode": 1, "match_mode": 4, "match_duration_s": 300, "match_result": 0,
+            "player_team": 0, "player_kills": 2, "player_deaths": 1, "player_assists": 3,
+            "net_worth": 1000, "last_hits": 12
+        });
+        let legacy_row = json!({
+            "account_id": 5, "match_id": 101, "hero_id": 7, "start_time": 100,
+            "game_mode": 1, "match_duration_s": 300, "match_result": 0,
+            "player_team": 0, "player_kills": 2, "player_deaths": 1, "player_assists": 3,
+            "net_worth": 1000, "last_hits": 12
+        });
+        let games = history_games(vec![ranked_row, legacy_row], 5);
+        assert_eq!(games.len(), 2);
+        assert_eq!(games[0].match_mode, Some(4));
+        assert_eq!(games[0].game_mode(), crate::model::GameMode::Ranked);
+        assert_eq!(games[1].match_mode, None);
+        assert_eq!(games[1].game_mode(), crate::model::GameMode::Standard);
+
+        let metadata = |match_mode: Option<u32>| {
+            let mut value = json!({
+                "match_id": 42, "start_time": 100, "game_mode": 1, "duration_s": 300,
+                "winning_team": 0, "players": [
+                    {"account_id": 4, "team": 0, "hero_id": 1, "kills": 2, "deaths": 3,
+                     "assists": 4, "net_worth": 2000, "last_hits": 15, "stats": null},
+                    {"account_id": 5, "team": 1, "hero_id": 2, "kills": 3, "deaths": 2,
+                     "assists": 1, "net_worth": 1000, "last_hits": 12, "stats": null}
+                ]
+            });
+            if let Some(mode) = match_mode {
+                value["match_mode"] = json!(mode);
+            }
+            serde_json::from_value::<MatchInfo>(value)
+                .unwrap()
+                .scoreboard(42, 5)
+                .unwrap()
+        };
+        let ranked = metadata(Some(4));
+        assert_eq!(ranked.match_mode, Some(4));
+        assert_eq!(ranked.game_mode(), crate::model::GameMode::Ranked);
+
+        let absent = metadata(None);
+        assert_eq!(absent.match_mode, None);
+        assert_eq!(absent.game_mode(), crate::model::GameMode::Standard);
     }
 
     #[test]

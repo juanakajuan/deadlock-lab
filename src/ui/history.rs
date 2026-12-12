@@ -22,30 +22,26 @@ impl Filter {
     }
 }
 
-pub(super) fn visible_indices(games: &[Game], filter: Filter, mode: Option<u32>) -> Vec<usize> {
+pub(super) fn visible_indices(
+    games: &[Game],
+    filter: Filter,
+    mode: Option<GameMode>,
+) -> Vec<usize> {
     games
         .iter()
         .enumerate()
-        .filter(|(_, game)| filter.includes(game) && mode.is_none_or(|id| game.mode == id))
+        .filter(|(_, game)| filter.includes(game) && mode.is_none_or(|m| game.game_mode() == m))
         .map(|(i, _)| i)
         .collect()
 }
 
-fn mode_options(games: &[Game]) -> impl Iterator<Item = Option<u32>> {
-    let mut unknown = games
+fn mode_options(games: &[Game]) -> impl Iterator<Item = Option<GameMode>> {
+    let unknown = games
         .iter()
-        .map(|g| g.mode)
+        .map(Game::game_mode)
+        .filter(|mode| matches!(mode, GameMode::Other(_)))
         .collect::<std::collections::BTreeSet<_>>();
-    for (id, _) in KNOWN_MODES {
-        unknown.remove(&id);
-    }
-    std::iter::once(None).chain(
-        KNOWN_MODES
-            .into_iter()
-            .map(|(id, _)| id)
-            .chain(unknown)
-            .map(Some),
-    )
+    std::iter::once(None).chain(GameMode::KNOWN.into_iter().chain(unknown).map(Some))
 }
 
 fn ago(game: &Game, now: i64) -> String {
@@ -132,12 +128,13 @@ impl Tracker {
         );
         let modes = segments()
             .flex_wrap()
+            .gap(px(2.))
             .children(mode_options(games).map(|mode| {
                 let title = mode.map(mode_label).unwrap_or_else(|| "All modes".into());
                 segment(title, mode == self.mode_filter)
                     .flex_grow()
                     .flex_shrink_0()
-                    .px(px(if compact { 6. } else { 10. }))
+                    .px(px(6.))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.mode_filter = mode;
                         v.scroll_history_to_top();
@@ -266,7 +263,7 @@ impl Tracker {
                             .child(text(game.outcome(), 14., game.tint()))
                             .child(text(duration(game.duration), 13., MUTED)),
                     )
-                    .child(text(mode_label(game.mode), 12., MUTED).truncate()),
+                    .child(text(mode_label(game.game_mode()), 12., MUTED).truncate()),
             )
             .child(
                 column()
@@ -290,14 +287,15 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::{Filter, mode_options, visible_indices};
-    use crate::model::{Game, Player, Team};
+    use crate::model::{Game, GameMode, Player, Team};
 
-    fn game(mode: u32, winner: Team) -> Game {
+    fn game(mode: u32, match_mode: Option<u32>, winner: Team) -> Game {
         Game {
             id: 1,
             start: 0,
             duration: 0,
             mode,
+            match_mode,
             winner,
             me: Player {
                 account: 1,
@@ -316,42 +314,101 @@ mod tests {
     }
 
     #[test]
-    fn mode_filter_preserves_book_order_and_distinguishes_unknown_ids() {
-        let games = [4, 12, 1, 2, 4, 12, 1].map(|mode| game(mode, Team::Amber));
+    fn mode_filter_distinguishes_ranked_standard_street_brawl_and_unknown_ids() {
+        let games = [
+            game(4, None, Team::Amber),
+            game(12, None, Team::Amber),
+            game(1, Some(1), Team::Amber),
+            game(1, Some(4), Team::Amber),
+            game(2, Some(4), Team::Amber),
+            game(1, None, Team::Amber),
+            game(4, Some(4), Team::Amber),
+            game(12, None, Team::Amber),
+        ];
         assert_eq!(
             mode_options(&games).collect::<Vec<_>>(),
-            [None, Some(1), Some(4), Some(2), Some(12)]
+            [
+                None,
+                Some(GameMode::Standard),
+                Some(GameMode::Ranked),
+                Some(GameMode::StreetBrawl),
+                Some(GameMode::Other(2)),
+                Some(GameMode::Other(12)),
+            ]
         );
         assert_eq!(
             visible_indices(&games, Filter::All, None),
-            [0, 1, 2, 3, 4, 5, 6]
+            [0, 1, 2, 3, 4, 5, 6, 7]
         );
-        assert_eq!(visible_indices(&games, Filter::All, Some(4)), [0, 4]);
-        assert_eq!(visible_indices(&games, Filter::All, Some(12)), [1, 5]);
+        assert_eq!(
+            visible_indices(&games, Filter::All, Some(GameMode::Standard)),
+            [2, 5]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::All, Some(GameMode::Ranked)),
+            [3]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::All, Some(GameMode::StreetBrawl)),
+            [0, 6]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::All, Some(GameMode::Other(12))),
+            [1, 7]
+        );
     }
 
     #[test]
     fn result_and_mode_filters_intersect() {
         let games = [
-            game(4, Team::Amber),
-            game(4, Team::Sapphire),
-            game(1, Team::Sapphire),
-            game(1, Team::Amber),
+            game(4, None, Team::Amber),
+            game(4, Some(4), Team::Sapphire),
+            game(1, Some(4), Team::Amber),
+            game(1, Some(4), Team::Sapphire),
+            game(1, Some(1), Team::Sapphire),
+            game(1, None, Team::Amber),
         ];
-        assert_eq!(visible_indices(&games, Filter::Wins, None), [0, 3]);
-        assert_eq!(visible_indices(&games, Filter::Losses, None), [1, 2]);
-        assert_eq!(visible_indices(&games, Filter::Wins, Some(1)), [3]);
-        assert_eq!(visible_indices(&games, Filter::Losses, Some(4)), [1]);
+        assert_eq!(visible_indices(&games, Filter::Wins, None), [0, 2, 5]);
+        assert_eq!(visible_indices(&games, Filter::Losses, None), [1, 3, 4]);
+        assert_eq!(
+            visible_indices(&games, Filter::Wins, Some(GameMode::Ranked)),
+            [2]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::Losses, Some(GameMode::Ranked)),
+            [3]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::Wins, Some(GameMode::Standard)),
+            [5]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::Losses, Some(GameMode::Standard)),
+            [4]
+        );
+        assert_eq!(
+            visible_indices(&games, Filter::Losses, Some(GameMode::StreetBrawl)),
+            [1]
+        );
     }
 
     #[test]
     fn empty_history_and_empty_intersections_have_no_visible_rows() {
         assert_eq!(
             mode_options(&[]).collect::<Vec<_>>(),
-            [None, Some(1), Some(4)]
+            [
+                None,
+                Some(GameMode::Standard),
+                Some(GameMode::Ranked),
+                Some(GameMode::StreetBrawl),
+            ]
         );
         assert!(visible_indices(&[], Filter::All, None).is_empty());
-        let games = [game(4, Team::Amber), game(1, Team::Sapphire)];
-        assert!(visible_indices(&games, Filter::Wins, Some(1)).is_empty());
+        let games = [
+            game(4, None, Team::Amber),
+            game(1, Some(4), Team::Sapphire),
+            game(1, Some(1), Team::Amber),
+        ];
+        assert!(visible_indices(&games, Filter::Wins, Some(GameMode::Ranked)).is_empty());
     }
 }

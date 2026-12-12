@@ -31,9 +31,20 @@ impl Library {
     fn merge(&mut self, games: impl IntoIterator<Item = Game>) {
         // The history endpoint can lag behind a direct match lookup.
         self.games.extend(games);
-        self.games
-            .sort_by_key(|g| (std::cmp::Reverse(g.id), g.roster.is_none()));
-        self.games.dedup_by_key(|g| g.id);
+        self.games.sort_by_key(|g| {
+            (
+                std::cmp::Reverse(g.id),
+                g.roster.is_none(),
+                g.match_mode.is_none(),
+            )
+        });
+        self.games.dedup_by(|dup, kept| {
+            if dup.id != kept.id {
+                return false;
+            }
+            kept.match_mode = kept.match_mode.or(dup.match_mode);
+            true
+        });
         self.games
             .sort_by_key(|g| std::cmp::Reverse((g.start, g.id)));
         self.games.truncate(100);
@@ -377,6 +388,7 @@ mod tests {
             duration: 123,
             winner: Team::Amber,
             mode: 1,
+            match_mode: None,
             me: me.clone(),
             roster: None,
         };
@@ -393,6 +405,62 @@ mod tests {
         book.merge([summary.clone(), summary]);
         assert_eq!(book.games.iter().map(|g| g.id).collect::<Vec<_>>(), [2, 1]);
         assert_eq!(book.games[0].players()[0].kills, 8);
+    }
+
+    #[test]
+    fn merge_backfills_and_preserves_match_mode_without_losing_roster() {
+        let me = Player {
+            account: 1,
+            hero: 6,
+            team: Team::Amber,
+            kills: 8,
+            deaths: 1,
+            assists: 4,
+            souls: 32000,
+            last_hits: 5,
+            damage: Some(35000),
+            healing: None,
+        };
+        let base = |id, start, match_mode, with_roster: bool| Game {
+            id,
+            start,
+            duration: 1200,
+            winner: Team::Amber,
+            mode: 1,
+            match_mode,
+            me: me.clone(),
+            roster: with_roster.then(|| vec![me.clone()]),
+        };
+
+        let mut book = Library::default();
+        book.merge([
+            base(10, 100, None, true),
+            base(20, 200, Some(4), false),
+            base(30, 300, Some(4), true),
+            base(40, 400, None, false),
+        ]);
+        book.merge([
+            base(10, 100, Some(4), false),
+            base(20, 200, None, true),
+            base(30, 300, None, false),
+            base(40, 400, Some(1), false),
+        ]);
+
+        assert_eq!(
+            book.games.iter().map(|g| g.id).collect::<Vec<_>>(),
+            [40, 30, 20, 10]
+        );
+        assert_eq!(book.games[0].match_mode, Some(1));
+        assert!(book.games[0].roster.is_none());
+
+        assert_eq!(book.games[1].match_mode, Some(4));
+        assert_eq!(book.games[1].players().len(), 1);
+
+        assert_eq!(book.games[2].match_mode, Some(4));
+        assert_eq!(book.games[2].players().len(), 1);
+
+        assert_eq!(book.games[3].match_mode, Some(4));
+        assert_eq!(book.games[3].players()[0].kills, 8);
     }
 
     #[test]
