@@ -77,6 +77,14 @@ struct Line {
     mvp_rank: Option<u32>,
 }
 
+fn award(rank: Option<u32>) -> Option<Award> {
+    match rank {
+        Some(1) => Some(Award::Mvp),
+        Some(2 | 3) => Some(Award::KeyPlayer),
+        _ => None,
+    }
+}
+
 impl Line {
     fn player(self) -> Player {
         let last = self.stats.as_deref().and_then(|stats| stats.last());
@@ -91,11 +99,7 @@ impl Line {
             last_hits: self.last_hits,
             damage: last.and_then(|s| s.player_damage),
             healing: last.and_then(|s| s.player_healing),
-            award: match self.mvp_rank {
-                Some(1) => Some(Award::Mvp),
-                Some(2 | 3) => Some(Award::KeyPlayer),
-                _ => None,
-            },
+            award: award(self.mvp_rank),
         }
     }
 }
@@ -155,6 +159,39 @@ impl MatchInfo {
 pub fn scoreboard(id: u64, account: u32, steam: bool) -> Result<Game> {
     let metadata: Metadata = get(&format!("matches/{id}/metadata?disable_steam={}", !steam))?;
     metadata.match_info.scoreboard(id, account)
+}
+
+#[derive(Deserialize)]
+struct BulkPlayer {
+    account_id: u32,
+    mvp_rank: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct BulkMatch {
+    match_id: u64,
+    players: Vec<BulkPlayer>,
+}
+
+fn bulk_awards(rows: Vec<BulkMatch>, account: u32) -> Vec<(u64, Option<Award>)> {
+    rows.into_iter()
+        .filter_map(|row| {
+            let player = row.players.into_iter().find(|p| p.account_id == account)?;
+            Some((row.match_id, award(player.mvp_rank)))
+        })
+        .collect()
+}
+
+pub fn awards(account: u32, ids: &[u64]) -> Result<Vec<(u64, Option<Award>)>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let query = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    let rows: Vec<BulkMatch> = get(&format!(
+        "matches/metadata?match_ids={query}&account_ids={account}&only_filtered_players=true&include_info=false&include_player_info=false&extra_player_columns=mvp_rank&limit={}",
+        ids.len()
+    ))?;
+    Ok(bulk_awards(rows, account))
 }
 
 #[derive(Deserialize)]
@@ -252,5 +289,49 @@ mod tests {
         assert_eq!(game.me, game.players()[1]);
         assert_eq!((game.me.damage, game.me.healing), (Some(30), Some(0)));
         assert_eq!(game.players()[0].damage, None);
+    }
+
+    #[test]
+    fn bulk_awards_maps_ranks_and_ignores_other_accounts() {
+        let rows: Vec<BulkMatch> = serde_json::from_value(json!([
+            {
+                "match_id": 10,
+                "players": [
+                    {"account_id": 99, "mvp_rank": 2},
+                    {"account_id": 5, "mvp_rank": 1}
+                ]
+            },
+            {
+                "match_id": 11,
+                "players": [{"account_id": 5, "mvp_rank": 2}]
+            },
+            {
+                "match_id": 12,
+                "players": [{"account_id": 5, "mvp_rank": 3}]
+            },
+            {
+                "match_id": 13,
+                "players": [{"account_id": 5, "mvp_rank": null}]
+            },
+            {
+                "match_id": 14,
+                "players": [{"account_id": 5, "mvp_rank": 4}]
+            },
+            {
+                "match_id": 15,
+                "players": [{"account_id": 99, "mvp_rank": 1}]
+            }
+        ]))
+        .unwrap();
+        assert_eq!(
+            bulk_awards(rows, 5),
+            vec![
+                (10, Some(Award::Mvp)),
+                (11, Some(Award::KeyPlayer)),
+                (12, Some(Award::KeyPlayer)),
+                (13, None),
+                (14, None),
+            ]
+        );
     }
 }
