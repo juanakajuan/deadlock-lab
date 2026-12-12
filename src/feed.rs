@@ -30,7 +30,7 @@ pub struct Library {
 impl Library {
     fn merge(&mut self, games: impl IntoIterator<Item = Game>) {
         // The history endpoint can lag behind a direct match lookup.
-        self.games.extend(games);
+        self.games.splice(..0, games);
         self.games
             .sort_by_key(|g| (std::cmp::Reverse(g.id), g.roster.is_none()));
         self.games.dedup_by_key(|g| g.id);
@@ -40,7 +40,12 @@ impl Library {
     }
 
     fn complete(&self, id: u64) -> bool {
-        self.games.iter().any(|g| g.id == id && g.roster.is_some())
+        self.games.iter().any(|g| {
+            g.id == id
+                && g.roster.as_ref().is_some_and(|players| {
+                    g.awards_checked || players.iter().any(|p| p.award.is_some())
+                })
+        })
     }
 }
 
@@ -399,6 +404,19 @@ mod tests {
     }
 
     #[test]
+    fn checked_roster_without_awards_stays_complete_after_reload() {
+        let mut book = Library::default();
+        book.merge([cached_roster()]);
+        book.merge([Game {
+            awards_checked: true,
+            ..cached_roster()
+        }]);
+        let saved = serde_json::to_vec(&book).unwrap();
+        let reloaded: Library = serde_json::from_slice(&saved).unwrap();
+        assert!(reloaded.complete(2));
+    }
+
+    #[test]
     fn late_profile_refresh_preserves_scoreboard_and_newer_matches() {
         let me = Player {
             account: 1,
@@ -421,6 +439,7 @@ mod tests {
             mode: 1,
             me: me.clone(),
             roster: None,
+            awards_checked: false,
         };
         let mut book = Library::default();
         book.merge([Game {

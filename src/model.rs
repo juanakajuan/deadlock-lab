@@ -36,6 +36,8 @@ pub struct Game {
     pub mode: u32,
     pub me: Player,
     pub roster: Option<Vec<Player>>,
+    #[serde(default)]
+    pub awards_checked: bool,
 }
 
 impl Game {

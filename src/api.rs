@@ -47,6 +47,7 @@ impl Header {
             winner: self.winning_team,
             mode: self.game_mode,
             me,
+            awards_checked: roster.is_some(),
             roster,
         }
     }
@@ -204,6 +205,7 @@ mod tests {
         );
         assert_eq!((game.me.damage, game.me.healing), (None, None));
         assert!(game.roster.is_none());
+        assert!(!game.awards_checked);
     }
 
     #[test]
@@ -246,6 +248,7 @@ mod tests {
         assert!(info().scoreboard(42, 6).is_err());
         let game = info().scoreboard(42, 5).unwrap();
         assert_eq!(game.players().len(), 2);
+        assert!(game.awards_checked);
         assert_eq!(game.me, game.players()[1]);
         assert_eq!((game.me.damage, game.me.healing), (Some(30), Some(0)));
         assert_eq!(game.players()[0].damage, None);

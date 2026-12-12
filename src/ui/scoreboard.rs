@@ -564,6 +564,7 @@ mod tests {
             winner: Team::Amber,
             mode: 1,
             roster: Some(vec![mvp, me.clone()]),
+            awards_checked: true,
             me,
         };
         let rows = |sort: &Sort| {
