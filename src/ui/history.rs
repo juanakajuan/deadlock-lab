@@ -4,6 +4,7 @@ use std::ops::Range;
 
 const ROW_HEIGHT: Pixels = px(74.);
 const ROW_GAP: Pixels = px(7.);
+const LIST_TOP_PADDING: Pixels = px(12.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Filter {
@@ -54,33 +55,42 @@ fn ago(game: &Game, now: i64) -> String {
     }
 }
 
-fn form(games: &[Game]) -> Div {
+fn form(games: &[&Game]) -> Div {
     let n = games.len();
+    if n == 0 {
+        return column();
+    }
     let wins = games.iter().filter(|g| g.won()).count();
     let rate = 100. * wins as f32 / n as f32;
     column()
-        .gap(px(10.))
+        .gap(px(8.))
         .child(
             row()
                 .gap(px(7.))
-                .child(text(format!("Last {n}"), 14., MUTED))
-                .child(text(format!("{wins}W"), 14., WIN).font_weight(FontWeight::SEMIBOLD))
-                .child(text(format!("{}L", n - wins), 14., LOSS).font_weight(FontWeight::SEMIBOLD))
+                .child(text(format!("Last {n}"), 13., MUTED))
+                .child(text(format!("{wins}W"), 13., WIN).font_weight(FontWeight::SEMIBOLD))
+                .child(text(format!("{}L", n - wins), 13., LOSS).font_weight(FontWeight::SEMIBOLD))
                 .child(div().flex_1())
-                .child(text(format!("{rate:.0}% win rate"), 14., TEXT)),
+                .child(text(format!("{rate:.0}% win rate"), 13., TEXT)),
         )
-        .child(
-            row().gap(px(4.)).children(
-                games
-                    .iter()
-                    .rev()
-                    .map(|g| div().flex_1().rounded(px(2.)).h(px(6.)).bg(rgb(g.tint()))),
-            ),
-        )
+        .child(row().gap(px(3.)).children(games.iter().rev().map(|g| {
+            div()
+                .flex_1()
+                .max_w(px(14.))
+                .rounded(px(2.))
+                .h(px(5.))
+                .bg(rgb(g.tint()))
+        })))
 }
 
 fn segments() -> Div {
-    row().bg(rgb(BG)).rounded(px(6.)).p(px(3.)).gap(px(1.))
+    row()
+        .bg(rgb(BG))
+        .border_1()
+        .border_color(rgb(BORDER_SUBTLE))
+        .rounded(px(RADIUS_SM))
+        .p(px(2.))
+        .gap(px(2.))
 }
 
 fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
@@ -88,13 +98,13 @@ fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
     row()
         .id(title.clone())
         .justify_center()
-        .h(px(23.))
-        .rounded(px(4.))
+        .h(px(24.))
+        .rounded(px(RADIUS_XS))
         .cursor_pointer()
-        .when(active, |r| r.bg(rgb(0x393939)))
-        .when(!active, |r| r.hover(|s| s.bg(rgb(0x252525))))
+        .when(active, |r| r.bg(rgb(SURFACE_ACTIVE)))
+        .when(!active, |r| r.hover(|s| s.bg(rgb(SURFACE_HOVER))))
         .child(
-            text(title, 13., if active { TEXT } else { MUTED }).font_weight(FontWeight::SEMIBOLD),
+            text(title, 12., if active { TEXT } else { MUTED }).font_weight(FontWeight::SEMIBOLD),
         )
 }
 
@@ -102,7 +112,10 @@ impl Tracker {
     pub(super) fn scroll_history_to_top(&mut self) {
         self.history_glide = None;
         self.history_scroll
-            .scroll_to_item_strict(0, ScrollStrategy::Top);
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(Point::default());
     }
 
     pub(super) fn history(&self, feed: &Feed, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -118,7 +131,7 @@ impl Tracker {
             .into_iter()
             .map(|(filter, title)| {
                 segment(title, filter == self.filter)
-                    .w(px(if filter == Filter::All { 33. } else { 27. }))
+                    .px(px(if filter == Filter::All { 9. } else { 8. }))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.filter = filter;
                         v.scroll_history_to_top();
@@ -126,86 +139,136 @@ impl Tracker {
                     }))
             }),
         );
+        let mode_list: Vec<Option<GameMode>> = mode_options(games).collect();
+        let wraps = mode_list.len() > 4;
+        let mode_pad = px(if compact { 5. } else { 7. });
         let modes = segments()
-            .flex_wrap()
-            .gap(px(2.))
-            .children(mode_options(games).map(|mode| {
+            .when(wraps, |r| r.flex_wrap())
+            .children(mode_list.into_iter().map(|mode| {
                 let title = mode.map(mode_label).unwrap_or_else(|| "All modes".into());
                 segment(title, mode == self.mode_filter)
-                    .flex_grow()
+                    .px(mode_pad)
                     .flex_shrink_0()
-                    .px(px(6.))
+                    .when(!wraps, |s| s.flex_grow())
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.mode_filter = mode;
                         v.scroll_history_to_top();
                         cx.notify();
                     }))
             }));
+        let mode_games: Vec<&Game> = games
+            .iter()
+            .filter(|g| self.mode_filter.is_none_or(|m| g.game_mode() == m))
+            .collect();
         let indices = visible_indices(games, self.filter, self.mode_filter);
         let empty = indices.is_empty() && !games.is_empty();
-        let list = uniform_list(
-            "matches",
-            indices.len(),
-            cx.processor(move |view, range: Range<usize>, _, cx| {
-                let feed = view.feed.as_ref().unwrap();
-                range
-                    .map(|i| {
-                        Self::history_row(&feed.book.games[indices[i]], feed.selected, now, cx)
-                    })
-                    .collect()
-            }),
-        )
-        .track_scroll(self.history_scroll.clone())
-        .flex_1()
-        .min_h_0()
-        .px(px(pad - 6.))
-        .pb(px(16.) - ROW_GAP);
+        let content = if empty {
+            column()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .px(px(pad))
+                .gap(px(12.))
+                .child(text("No matches in this filter.", 14., MUTED))
+                .child(
+                    button("clear-filters", ButtonKind::Secondary)
+                        .h(px(30.))
+                        .px(px(12.))
+                        .child(text("Clear filters", 13., TEXT).font_weight(FontWeight::SEMIBOLD))
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.filter = Filter::All;
+                            v.mode_filter = None;
+                            v.scroll_history_to_top();
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
+        } else {
+            uniform_list(
+                "matches",
+                indices.len(),
+                cx.processor(move |view, range: Range<usize>, _, cx| {
+                    let feed = view.feed.as_ref().unwrap();
+                    range
+                        .map(|i| {
+                            Self::history_row(
+                                &feed.book.games[indices[i]],
+                                feed.selected,
+                                compact,
+                                now,
+                                cx,
+                            )
+                        })
+                        .collect()
+                }),
+            )
+            .track_scroll(self.history_scroll.clone())
+            .flex_1()
+            .min_h_0()
+            .pl(px(pad))
+            .pr(px(pad))
+            .pt(LIST_TOP_PADDING)
+            .pb(px(16.) - ROW_GAP)
+            .into_any_element()
+        };
 
         column()
             .flex_none()
-            .w(px(if compact { 302. } else { 350. }))
+            .w(px(if compact { 308. } else { 344. }))
             .h_full()
-            .bg(rgb(0x161616))
+            .bg(rgb(CHROME))
             .border_r_1()
             .border_color(rgb(BORDER))
             .child(
                 column()
-                    .gap(px(17.))
+                    .gap(px(14.))
                     .px(px(pad))
-                    .py(px(21.))
+                    .pt(px(20.))
+                    .pb(px(14.))
+                    .border_b_1()
+                    .border_color(rgb(BORDER_SUBTLE))
                     .flex_none()
                     .child(
                         row()
                             .justify_between()
+                            .gap(px(8.))
                             .child(heading("Match history", 22.))
                             .child(filter),
                     )
                     .child(modes)
-                    .when(!games.is_empty(), |c| {
-                        c.child(form(&games[..games.len().min(20)]))
+                    .when(!mode_games.is_empty(), |c| {
+                        c.child(form(&mode_games[..mode_games.len().min(20)]))
                     }),
             )
-            .when(empty, |c| {
-                c.child(text("No matches in this filter.", 15., MUTED).mx_auto())
-            })
-            .child(list)
+            .child(content)
     }
 
     pub(super) fn reveal_history_row(&self, index: usize) {
-        let top = (ROW_HEIGHT + ROW_GAP) * index;
+        let step = ROW_HEIGHT + ROW_GAP;
+        let top = step * index;
+        let bottom = LIST_TOP_PADDING + top + step;
         let scroll = self.history_scroll.0.borrow();
         let handle = &scroll.base_handle;
-        let mut offset = handle.offset();
         let height = handle.bounds().size.height;
+        if height <= px(0.) {
+            return;
+        }
+        let mut offset = handle.offset();
         if top < -offset.y {
             offset.y = -top;
-        } else if top + ROW_HEIGHT > height - offset.y {
-            offset.y = height - top - ROW_HEIGHT;
+        } else if bottom > height - offset.y {
+            offset.y = (height - bottom).min(px(0.));
         }
         handle.set_offset(offset);
     }
 
-    fn history_row(game: &Game, selected: Option<u64>, now: i64, cx: &Context<Self>) -> Div {
+    fn history_row(
+        game: &Game,
+        selected: Option<u64>,
+        compact: bool,
+        now: i64,
+        cx: &Context<Self>,
+    ) -> Div {
         let id = game.id;
         let selected = selected == Some(id);
         let card = row()
@@ -216,26 +279,30 @@ impl Tracker {
             .overflow_hidden()
             .h(ROW_HEIGHT)
             .cursor_pointer()
-            .rounded(px(8.))
-            .gap(px(13.))
-            .bg(rgb(if selected { 0x2e2c28 } else { 0x202020 }))
+            .rounded(px(RADIUS_MD))
+            .gap(px(if compact { 10. } else { 12. }))
+            .bg(rgb(if selected { GOLD_SURFACE } else { SURFACE }))
             .border_1()
-            .border_color(rgb(if selected { 0x938267 } else { 0x292929 }))
-            .when(!selected, |r| r.hover(|s| s.bg(rgb(0x2a2a2a))))
+            .border_color(rgb(if selected { GOLD_BORDER } else { BORDER_SUBTLE }))
+            .when(!selected, |r| {
+                r.hover(|s| s.bg(rgb(SURFACE_HOVER)).border_color(rgb(BORDER_STRONG)))
+            })
             .child(
                 div()
                     .relative()
-                    .w(px(62.))
+                    .w(px(if compact { 56. } else { 62. }))
                     .h_full()
                     .flex_none()
                     .overflow_hidden()
-                    .bg(rgb(if game.won() { 0x283730 } else { 0x3c2c2b }))
+                    .bg(rgb(if game.won() { WIN_BG } else { LOSS_BG }))
                     .child(
                         portrait(game.me.hero, false)
                             .absolute()
-                            .w(px(64.))
-                            .h(px(87.))
-                            .top(px(2.)),
+                            .left(px(3.))
+                            .top(px(0.))
+                            .w(px(if compact { 53. } else { 59. }))
+                            .h_full()
+                            .object_fit(ObjectFit::Cover),
                     )
                     .child(
                         div()
@@ -253,38 +320,49 @@ impl Tracker {
                     .min_w_0()
                     .gap(px(2.))
                     .child(
-                        row()
-                            .min_w_0()
-                            .gap(px(6.))
-                            .child(
-                                text(hero_name(game.me.hero), 17., TEXT)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .min_w_0()
-                                    .truncate(),
+                        row().min_w_0().child(
+                            ellipsis(
+                                hero_name(game.me.hero),
+                                if compact { 15. } else { 16. },
+                                TEXT,
                             )
-                            .when_some(game.me.award, |r, award| r.child(award_badge(award))),
+                            .font_weight(FontWeight::SEMIBOLD),
+                        ),
                     )
                     .child(
                         row()
-                            .gap(px(7.))
-                            .child(text(game.outcome(), 14., game.tint()))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .gap(px(6.))
+                            .child(
+                                text(game.outcome(), 13., game.tint())
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
                             .child(text(duration(game.duration), 13., MUTED)),
                     )
-                    .child(text(mode_label(game.game_mode()), 12., MUTED).truncate()),
+                    .child(
+                        row()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .child(ellipsis(mode_label(game.game_mode()), 12., MUTED))
+                            .when_some(game.me.award, |r, award| r.child(award_badge(award))),
+                    ),
             )
             .child(
                 column()
+                    .flex_none()
                     .items_end()
-                    .pr(px(13.))
-                    .gap(px(5.))
-                    .child(text(game.kda(), 16., TEXT).font_weight(FontWeight::SEMIBOLD))
-                    .child(text(ago(game, now), 13., MUTED)),
+                    .pr(px(if compact { 10. } else { 12. }))
+                    .gap(px(4.))
+                    .child(
+                        text(game.kda(), if compact { 14. } else { 15. }, TEXT)
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .child(text(ago(game, now), 12., MUTED)),
             )
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.feed.as_mut().unwrap().select(id);
-                v.copied = None;
-                v.details_glide = None;
-                v.details_scroll.set_offset(Point::default());
+                v.reset_details();
                 cx.notify();
             }));
         div().w_full().pb(ROW_GAP).child(card)

@@ -35,7 +35,9 @@ impl Glide {
     }
 }
 
-const TRACK_WIDTH: Pixels = px(8.);
+const TRACK_WIDTH: Pixels = px(10.);
+const THUMB_WIDTH: Pixels = px(5.);
+const VERTICAL_INSET: Pixels = px(6.);
 const MIN_THUMB: Pixels = px(32.);
 
 struct Scrollbar {
@@ -58,13 +60,23 @@ impl Scrollbar {
         if limit <= px(0.) || height <= px(0.) || bounds.size.width < TRACK_WIDTH {
             return None;
         }
+        let inset = if height > VERTICAL_INSET * 2. + MIN_THUMB {
+            VERTICAL_INSET
+        } else {
+            px(0.)
+        };
+        let track_height = height - inset * 2.;
         let track = Bounds::new(
-            point(bounds.right() - TRACK_WIDTH, bounds.top()),
-            size(TRACK_WIDTH, height),
+            point(bounds.right() - TRACK_WIDTH, bounds.top() + inset),
+            size(TRACK_WIDTH, track_height),
         );
-        let length = (height * (height / (height + limit))).max(MIN_THUMB.min(height * 0.5));
-        let top = track.top() + (height - length) * (-offset / limit).clamp(0., 1.);
-        let thumb = Bounds::new(point(track.left() + px(1.5), top), size(px(5.), length));
+        let length =
+            (track_height * (height / (height + limit))).max(MIN_THUMB.min(track_height * 0.5));
+        let top = track.top() + (track_height - length) * (-offset / limit).clamp(0., 1.);
+        let thumb = Bounds::new(
+            point(track.left() + (TRACK_WIDTH - THUMB_WIDTH) * 0.5, top),
+            size(THUMB_WIDTH, length),
+        );
         Some(Self {
             track,
             thumb,
@@ -82,6 +94,9 @@ impl Scrollbar {
 
     fn offset(&self, y: Pixels, grab: Pixels) -> Pixels {
         let travel = self.track.size.height - self.thumb.size.height;
+        if travel <= px(0.) {
+            return px(0.);
+        }
         -self.limit * ((y - self.track.top() - grab) / travel).clamp(0., 1.)
     }
 }
@@ -105,10 +120,31 @@ impl Tracker {
         }
     }
 
+    fn history_has_list(&self) -> bool {
+        self.feed.as_ref().is_some_and(|feed| {
+            !visible_indices(&feed.book.games, self.filter, self.mode_filter).is_empty()
+        })
+    }
+
+    fn scrollbar_for(&self, pane: Pane) -> Option<Scrollbar> {
+        if pane == Pane::History && !self.history_has_list() {
+            return None;
+        }
+        Scrollbar::for_handle(&self.handle(pane))
+    }
+
     fn pane_at(&self, position: Point<Pixels>) -> Option<Pane> {
-        [Pane::History, Pane::Details]
-            .into_iter()
-            .find(|&pane| self.handle(pane).bounds().contains(&position))
+        [Pane::History, Pane::Details].into_iter().find(|&pane| {
+            (pane != Pane::History || self.history_has_list())
+                && self.handle(pane).bounds().contains(&position)
+        })
+    }
+
+    fn hovered_pane_at(&self, position: Point<Pixels>) -> Option<Pane> {
+        [Pane::History, Pane::Details].into_iter().find(|&pane| {
+            self.scrollbar_for(pane)
+                .is_some_and(|bar| bar.track.contains(&position))
+        })
     }
 
     fn glide(&mut self, pane: Pane) -> &mut Option<Glide> {
@@ -119,7 +155,15 @@ impl Tracker {
     }
 
     pub(super) fn scroll_overlay(&self, cx: &Context<Self>) -> Div {
-        let handles = [self.handle(Pane::History), self.handle(Pane::Details)];
+        let panes = [
+            (
+                Pane::History,
+                self.history_has_list().then(|| self.handle(Pane::History)),
+            ),
+            (Pane::Details, Some(self.handle(Pane::Details))),
+        ];
+        let dragged_pane = self.scrollbar_drag.as_ref().map(|d| d.pane);
+        let hovered_pane = self.hovered_scrollbar;
         div()
             .absolute()
             .size_full()
@@ -129,7 +173,14 @@ impl Tracker {
                 if event.dragging() {
                     view.drag_to(event.position.y, cx);
                 } else {
-                    view.scrollbar_drag = None;
+                    if view.scrollbar_drag.take().is_some() {
+                        cx.notify();
+                    }
+                    let hovered = view.hovered_pane_at(event.position);
+                    if view.hovered_scrollbar != hovered {
+                        view.hovered_scrollbar = hovered;
+                        cx.notify();
+                    }
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
@@ -138,8 +189,24 @@ impl Tracker {
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
-                        for bar in handles.iter().filter_map(Scrollbar::for_handle) {
-                            window.paint_quad(fill(bar.thumb, rgb(0x978971)).corner_radii(px(2.5)));
+                        for (pane, handle) in &panes {
+                            let Some(handle) = handle else { continue };
+                            let Some(bar) = Scrollbar::for_handle(handle) else {
+                                continue;
+                            };
+                            let active = dragged_pane == Some(*pane) || hovered_pane == Some(*pane);
+                            if active {
+                                window.paint_quad(
+                                    fill(bar.track, rgba(0xffffff0d)).corner_radii(px(3.)),
+                                );
+                                window.paint_quad(
+                                    fill(bar.thumb, rgb(GOLD_BORDER)).corner_radii(px(2.5)),
+                                );
+                            } else {
+                                window.paint_quad(
+                                    fill(bar.thumb, rgba(0x97897178)).corner_radii(px(2.5)),
+                                );
+                            }
                         }
                     },
                 )
@@ -152,10 +219,11 @@ impl Tracker {
         let Some(pane) = self.pane_at(event.position) else {
             return;
         };
-        let Some(bar) = Scrollbar::for_handle(&self.handle(pane)) else {
+        let Some(bar) = self.scrollbar_for(pane) else {
             return;
         };
         if bar.track.contains(&event.position) {
+            self.hovered_scrollbar = Some(pane);
             self.scrollbar_drag = Some(ScrollbarDrag {
                 pane,
                 grab: bar.grab(event.position.y),
@@ -169,7 +237,7 @@ impl Tracker {
             return;
         };
         let handle = self.handle(pane);
-        let Some(bar) = Scrollbar::for_handle(&handle) else {
+        let Some(bar) = self.scrollbar_for(pane) else {
             self.scrollbar_drag = None;
             return;
         };
@@ -181,7 +249,13 @@ impl Tracker {
 
     fn end_drag(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.drag_to(event.position.y, cx);
-        self.scrollbar_drag = None;
+        let was_dragging = self.scrollbar_drag.take().is_some();
+        let hovered = self.hovered_pane_at(event.position);
+        let hover_changed = self.hovered_scrollbar != hovered;
+        self.hovered_scrollbar = hovered;
+        if was_dragging || hover_changed {
+            cx.notify();
+        }
     }
 
     fn wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -228,12 +302,16 @@ mod tests {
         let pane = Bounds::new(point(px(50.), px(100.)), size(px(300.), px(200.)));
         let bar = Scrollbar::new(pane, px(600.), px(-300.)).unwrap();
         assert_eq!(bar.track.right(), px(350.));
-        assert_eq!(bar.thumb.top(), px(175.));
-        assert_eq!(bar.thumb.bottom(), px(225.));
+        assert_eq!(bar.track.top(), px(106.));
+        assert_eq!(bar.track.bottom(), px(294.));
+        assert_eq!(bar.thumb.left(), px(342.5));
+        assert_eq!(bar.thumb.size.width, px(5.));
+        assert_eq!(bar.thumb.top(), px(176.5));
+        assert_eq!(bar.thumb.bottom(), px(223.5));
         let grab = bar.grab(px(180.));
         assert_eq!(bar.offset(px(180.), grab), px(-300.));
-        assert_eq!(bar.offset(px(205.), grab), px(-400.));
-        assert_eq!(bar.offset(px(150.), bar.grab(px(150.))), px(-100.));
+        assert_eq!(bar.offset(px(203.5), grab), px(-400.));
+        assert_eq!(bar.offset(px(153.), bar.grab(px(153.))), px(-100.));
     }
 
     #[test]
@@ -241,10 +319,24 @@ mod tests {
         let pane = Bounds::new(point(px(0.), px(100.)), size(px(300.), px(200.)));
         let bar = Scrollbar::new(pane, px(20000.), px(-20000.)).unwrap();
         assert_eq!(bar.thumb.size.height, px(32.));
-        assert_eq!(bar.thumb.bottom(), pane.bottom());
+        assert_eq!(bar.thumb.bottom(), px(294.));
         let grab = bar.grab(px(280.));
         assert_eq!(bar.offset(px(0.), grab), px(0.));
         assert_eq!(bar.offset(px(400.), grab), px(-20000.));
+    }
+
+    #[test]
+    fn short_pane_skips_vertical_inset_and_zero_travel_never_produces_nan() {
+        let short = Bounds::new(point(px(0.), px(10.)), size(px(300.), px(40.)));
+        let short_bar = Scrollbar::new(short, px(200.), px(-200.)).unwrap();
+        assert_eq!(short_bar.track.top(), short.top());
+        assert_eq!(short_bar.track.bottom(), short.bottom());
+
+        let tiny_overflow = Bounds::new(point(px(0.), px(100.)), size(px(300.), px(200.)));
+        let bar = Scrollbar::new(tiny_overflow, px(1e-7), px(0.)).unwrap();
+        let offset = bar.offset(bar.track.top(), px(0.));
+        assert!(!f32::from(offset).is_nan());
+        assert_eq!(offset, px(0.));
     }
 
     #[test]
