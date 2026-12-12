@@ -42,6 +42,21 @@ pub enum Team {
     Sapphire,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Award {
+    Mvp,
+    KeyPlayer,
+}
+
+impl Award {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mvp => "MVP",
+            Self::KeyPlayer => "Key Player",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     pub account: u32,
@@ -54,6 +69,7 @@ pub struct Player {
     pub last_hits: u32,
     pub damage: Option<u32>,
     pub healing: Option<u32>,
+    pub award: Option<Award>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,6 +83,8 @@ pub struct Game {
     pub match_mode: Option<u32>,
     pub me: Player,
     pub roster: Option<Vec<Player>>,
+    #[serde(default)]
+    pub awards_checked: bool,
 }
 
 impl Game {

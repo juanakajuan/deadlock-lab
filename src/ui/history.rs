@@ -253,9 +253,16 @@ impl Tracker {
                     .min_w_0()
                     .gap(px(2.))
                     .child(
-                        text(hero_name(game.me.hero), 17., TEXT)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate(),
+                        row()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .child(
+                                text(hero_name(game.me.hero), 17., TEXT)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .min_w_0()
+                                    .truncate(),
+                            )
+                            .when_some(game.me.award, |r, award| r.child(badge(award.label()))),
                     )
                     .child(
                         row()
@@ -308,8 +315,10 @@ mod tests {
                 last_hits: 0,
                 damage: None,
                 healing: None,
+                award: None,
             },
             roster: None,
+            awards_checked: false,
         }
     }
 

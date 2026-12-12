@@ -13,7 +13,7 @@ use crate::{
     ingest::IngestLog,
     local::Local,
     log::MatchLog,
-    model::{Game, Profile},
+    model::{Award, Game, Profile},
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -30,11 +30,13 @@ pub struct Library {
 impl Library {
     fn merge(&mut self, games: impl IntoIterator<Item = Game>) {
         // The history endpoint can lag behind a direct match lookup.
-        self.games.extend(games);
+        self.games.splice(..0, games);
         self.games.sort_by_key(|g| {
             (
                 std::cmp::Reverse(g.id),
                 g.roster.is_none(),
+                !g.awards_checked,
+                g.me.award.is_none(),
                 g.match_mode.is_none(),
             )
         });
@@ -51,7 +53,12 @@ impl Library {
     }
 
     fn complete(&self, id: u64) -> bool {
-        self.games.iter().any(|g| g.id == id && g.roster.is_some())
+        self.games.iter().any(|g| {
+            g.id == id
+                && g.roster.as_ref().is_some_and(|players| {
+                    g.awards_checked || players.iter().any(|p| p.award.is_some())
+                })
+        })
     }
 }
 
@@ -70,6 +77,7 @@ pub enum Event {
     },
     History(anyhow::Result<Vec<Game>>),
     Details(u64, anyhow::Result<Game>),
+    Awards(Vec<u64>, anyhow::Result<Vec<(u64, Option<Award>)>>),
     Names(anyhow::Result<Vec<Profile>>),
 }
 
@@ -166,6 +174,8 @@ pub struct Feed {
     pending: BTreeMap<u64, Pending>,
     next_history: Instant,
     failed: HashSet<u64>,
+    awards_loading: bool,
+    awards_seen: HashSet<u64>,
     tx: Sender<Event>,
 }
 
@@ -193,6 +203,8 @@ impl Feed {
             loading: HashSet::new(),
             pending: BTreeMap::new(),
             failed: HashSet::new(),
+            awards_loading: false,
+            awards_seen: HashSet::new(),
         };
         feed.refresh();
         (feed, rx)
@@ -238,11 +250,37 @@ impl Feed {
         }
     }
 
+    fn awards(&mut self) {
+        if self.awards_loading {
+            return;
+        }
+        let ids: Vec<u64> = self
+            .book
+            .games
+            .iter()
+            .filter(|g| {
+                !g.awards_checked && g.me.award.is_none() && !self.awards_seen.contains(&g.id)
+            })
+            .map(|g| g.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.awards_loading = true;
+        let account = self.account;
+        self.send(move || {
+            let result = api::awards(account, &ids);
+            Event::Awards(ids, result)
+        });
+    }
+
     pub fn refresh(&mut self) {
         if self.refreshing {
             return;
         }
+        self.awards_seen.clear();
         self.history();
+        self.awards();
         if let Some(id) = self.selected {
             self.details(id, false);
         }
@@ -323,6 +361,7 @@ impl Feed {
                 };
                 self.book.merge(games);
                 self.failed.clear();
+                self.awards();
             }
             Event::Details(id, result) => {
                 self.loading.remove(&id);
@@ -333,6 +372,27 @@ impl Feed {
                     self.book.merge([game]);
                 } else {
                     self.failed.insert(id);
+                }
+            }
+            Event::Awards(requested, result) => {
+                self.awards_loading = false;
+                let Ok(rows) = result else {
+                    return false;
+                };
+                self.awards_seen.extend(requested);
+                let mut changed = false;
+                for (id, award) in rows {
+                    if award.is_some()
+                        && let Some(game) = self.book.games.iter_mut().find(|g| g.id == id)
+                        && game.me.award != award
+                    {
+                        game.me.award = award;
+                        changed = true;
+                    }
+                }
+                self.awards();
+                if !changed {
+                    return false;
                 }
             }
             Event::Names(result) => {
@@ -367,6 +427,95 @@ impl Feed {
 mod tests {
     use super::*;
     use crate::model::{Player, Team};
+    use serde_json::json;
+
+    fn cached_roster() -> Game {
+        let me = json!({
+            "account": 1, "hero": 6, "team": "Amber", "kills": 8, "deaths": 1,
+            "assists": 4, "souls": 32000, "last_hits": 5
+        });
+        serde_json::from_value(json!({
+            "id": 2, "start": 200, "duration": 123, "winner": "Amber", "mode": 1,
+            "me": me, "roster": [me]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn old_scoreboard_stays_visible_but_needs_an_award_lookup() {
+        let mut book = Library::default();
+        book.merge([cached_roster()]);
+        book.merge([Game {
+            roster: None,
+            ..cached_roster()
+        }]);
+        assert_eq!(book.games[0].players()[0].kills, 8);
+        assert!(!book.complete(2), "skipped award lookup for old roster");
+    }
+
+    #[test]
+    fn refreshed_badges_replace_the_old_roster_and_survive_history() {
+        let mut book = Library::default();
+        book.merge([cached_roster()]);
+        let mut fresh = cached_roster();
+        fresh.me.award = Some(Award::Mvp);
+        fresh.roster = Some(vec![fresh.me.clone()]);
+        book.merge([fresh]);
+        book.merge([Game {
+            roster: None,
+            ..cached_roster()
+        }]);
+        assert_eq!(book.games[0].players()[0].award, Some(Award::Mvp));
+        assert!(book.complete(2));
+    }
+
+    #[test]
+    fn checked_roster_without_awards_stays_complete_after_reload() {
+        let mut book = Library::default();
+        book.merge([cached_roster()]);
+        book.merge([Game {
+            awards_checked: true,
+            ..cached_roster()
+        }]);
+        let saved = serde_json::to_vec(&book).unwrap();
+        let reloaded: Library = serde_json::from_slice(&saved).unwrap();
+        assert!(reloaded.complete(2));
+    }
+
+    #[test]
+    fn history_refresh_preserves_sidebar_award_before_scoreboard_loads() {
+        let mut book = Library::default();
+        let mut with_award = Game {
+            roster: None,
+            ..cached_roster()
+        };
+        with_award.me.award = Some(Award::Mvp);
+        book.merge([with_award]);
+        book.merge([Game {
+            roster: None,
+            ..cached_roster()
+        }]);
+        assert_eq!(book.games[0].me.award, Some(Award::Mvp));
+        assert!(book.games[0].roster.is_none());
+    }
+
+    #[test]
+    fn bulk_awards_do_not_mark_old_or_missing_scoreboards_complete() {
+        let mut missing_roster = Library::default();
+        let mut summary = Game {
+            roster: None,
+            ..cached_roster()
+        };
+        summary.me.award = Some(Award::KeyPlayer);
+        missing_roster.merge([summary]);
+        assert!(!missing_roster.complete(2));
+
+        let mut old_roster = Library::default();
+        let mut stale = cached_roster();
+        stale.me.award = Some(Award::Mvp);
+        old_roster.merge([stale]);
+        assert!(!old_roster.complete(2));
+    }
 
     #[test]
     fn late_profile_refresh_preserves_scoreboard_and_newer_matches() {
@@ -381,6 +530,7 @@ mod tests {
             last_hits: 5,
             damage: Some(35000),
             healing: None,
+            award: None,
         };
         let summary = Game {
             id: 2,
@@ -391,6 +541,7 @@ mod tests {
             match_mode: None,
             me: me.clone(),
             roster: None,
+            awards_checked: false,
         };
         let mut book = Library::default();
         book.merge([Game {
@@ -420,6 +571,7 @@ mod tests {
             last_hits: 5,
             damage: Some(35000),
             healing: None,
+            award: None,
         };
         let base = |id, start, match_mode, with_roster: bool| Game {
             id,
@@ -430,6 +582,7 @@ mod tests {
             match_mode,
             me: me.clone(),
             roster: with_roster.then(|| vec![me.clone()]),
+            awards_checked: false,
         };
 
         let mut book = Library::default();

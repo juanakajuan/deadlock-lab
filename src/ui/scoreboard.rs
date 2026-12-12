@@ -314,22 +314,25 @@ impl Tracker {
                 .pr(px(10.))
                 .flex_1()
                 .min_w_0()
-                .gap(px(10.))
+                .gap(px(if compact { 6. } else { 10. }))
                 .child(portrait(p.hero, true).size(px((height - 4.).min(38.))))
                 .child(
                     text(name, 16., if mine { GOLD } else { TEXT })
                         .font_weight(FontWeight::SEMIBOLD)
+                        .min_w_0()
                         .truncate(),
                 )
-                .when(mine, |r| {
+                .when(mine || p.award.is_some(), |r| {
+                    let badges = if compact {
+                        column().items_center().gap(px(1.))
+                    } else {
+                        row().gap(px(6.))
+                    };
                     r.child(
-                        text("YOU", 10., GOLD)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .px(px(5.))
-                            .py(px(1.))
-                            .bg(rgb(0x494132))
-                            .rounded(px(4.))
-                            .flex_none(),
+                        badges
+                            .flex_none()
+                            .when(mine, |b| b.child(badge("YOU")))
+                            .when_some(p.award, |b, award| b.child(badge(award.label()))),
                     )
                 });
             row()
@@ -355,7 +358,7 @@ impl Tracker {
                 .child(player)
                 .child(
                     text(hero_name(p.hero), 14., MUTED)
-                        .w(px(if compact { 105. } else { 122. }))
+                        .w(px(if compact { 98. } else { 122. }))
                         .truncate()
                         .flex_none(),
                 )
@@ -515,5 +518,48 @@ impl Tracker {
         .child(self.scoreboard(feed, game, Team::Amber, compact, height, cx))
         .child(div().flex_none().h(px(13.)))
         .child(self.scoreboard(feed, game, Team::Sapphire, compact, height, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Game, Player, Sort, Stat, Team};
+    use crate::model::Award;
+
+    #[test]
+    fn reversing_kills_keeps_awards_with_accounts() {
+        let me: Player = serde_json::from_value(serde_json::json!({
+            "account": 1, "hero": 6, "team": "Amber", "kills": 8, "deaths": 1,
+            "assists": 4, "souls": 32000, "last_hits": 5
+        }))
+        .unwrap();
+        assert_eq!(me.award, None);
+        let mvp = Player {
+            account: 2,
+            kills: 3,
+            award: Some(Award::Mvp),
+            ..me.clone()
+        };
+        let game = Game {
+            id: 2,
+            start: 200,
+            duration: 123,
+            winner: Team::Amber,
+            mode: 1,
+            match_mode: None,
+            roster: Some(vec![mvp, me.clone()]),
+            awards_checked: true,
+            me,
+        };
+        let rows = |sort: &Sort| {
+            sort.team(&game, Team::Amber)
+                .into_iter()
+                .map(|p| (p.account, p.award))
+                .collect::<Vec<_>>()
+        };
+        let mut sort = Sort::default();
+        assert_eq!(rows(&sort), [(1, None), (2, Some(Award::Mvp))]);
+        sort.toggle(Stat::Kills);
+        assert_eq!(rows(&sort), [(2, Some(Award::Mvp)), (1, None)]);
     }
 }
