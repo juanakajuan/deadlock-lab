@@ -18,7 +18,7 @@ use crate::{
     model::{Game, Team},
 };
 
-use history::{Filter, HistorySort, visible_indices};
+use history::{Filter, visible_indices};
 use scoreboard::Sort;
 
 const COMPACT_WIDTH: f32 = 1240.;
@@ -119,19 +119,16 @@ fn duration(seconds: u32) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+const KNOWN_MODES: [(u32, &str); 2] = [(1, "Standard"), (4, "Street Brawl")];
+
+fn mode_label(mode: u32) -> SharedString {
+    match KNOWN_MODES.iter().find(|&&(id, _)| id == mode) {
+        Some(&(_, name)) => name.into(),
+        None => format!("Deadlock #{mode}").into(),
+    }
+}
+
 impl Game {
-    fn mode_name(&self) -> Option<&'static str> {
-        match self.mode {
-            1 => Some("Standard"),
-            4 => Some("Street Brawl"),
-            _ => None,
-        }
-    }
-
-    fn mode_label(&self) -> &'static str {
-        self.mode_name().unwrap_or("Deadlock")
-    }
-
     fn won(&self) -> bool {
         self.winner == self.me.team
     }
@@ -162,7 +159,7 @@ pub struct Tracker {
     focus: FocusHandle,
     account: Option<AccountEntry>,
     filter: Filter,
-    history_sort: HistorySort,
+    mode_filter: Option<u32>,
     sort: Sort,
     history_scroll: UniformListScrollHandle,
     details_scroll: ScrollHandle,
@@ -184,7 +181,7 @@ impl Tracker {
             subscription: None,
             account: None,
             filter: Filter::All,
-            history_sort: HistorySort::NewestFirst,
+            mode_filter: None,
             sort: Sort::default(),
             copied: None,
             history_scroll: UniformListScrollHandle::new(),
@@ -236,6 +233,7 @@ impl Tracker {
 
     fn reset_selection(&mut self) {
         self.filter = Filter::All;
+        self.mode_filter = None;
         self.scrollbar_drag = None;
         self.scroll_history_to_top();
         self.details_glide = None;
@@ -291,7 +289,7 @@ impl Tracker {
                 "r" if modified => feed.refresh(),
                 "up" | "down" => {
                     let games = &feed.book.games;
-                    let indices = visible_indices(games, self.filter, self.history_sort);
+                    let indices = visible_indices(games, self.filter, self.mode_filter);
                     let pos = indices
                         .iter()
                         .position(|&i| Some(games[i].id) == feed.selected);

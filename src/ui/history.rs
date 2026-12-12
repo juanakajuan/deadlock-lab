@@ -22,20 +22,30 @@ impl Filter {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum HistorySort {
-    NewestFirst,
-    GameMode,
+pub(super) fn visible_indices(games: &[Game], filter: Filter, mode: Option<u32>) -> Vec<usize> {
+    games
+        .iter()
+        .enumerate()
+        .filter(|(_, game)| filter.includes(game) && mode.is_none_or(|id| game.mode == id))
+        .map(|(i, _)| i)
+        .collect()
 }
 
-pub(super) fn visible_indices(games: &[Game], filter: Filter, sort: HistorySort) -> Vec<usize> {
-    let mut indices: Vec<_> = (0..games.len())
-        .filter(|&i| filter.includes(&games[i]))
-        .collect();
-    if sort == HistorySort::GameMode {
-        indices.sort_by_key(|&i| (games[i].mode_label(), games[i].mode));
+fn mode_options(games: &[Game]) -> impl Iterator<Item = Option<u32>> {
+    let mut unknown = games
+        .iter()
+        .map(|g| g.mode)
+        .collect::<std::collections::BTreeSet<_>>();
+    for (id, _) in KNOWN_MODES {
+        unknown.remove(&id);
     }
-    indices
+    std::iter::once(None).chain(
+        KNOWN_MODES
+            .into_iter()
+            .map(|(id, _)| id)
+            .chain(unknown)
+            .map(Some),
+    )
 }
 
 fn ago(game: &Game, now: i64) -> String {
@@ -77,9 +87,10 @@ fn segments() -> Div {
     row().bg(rgb(BG)).rounded(px(6.)).p(px(3.)).gap(px(1.))
 }
 
-fn segment(title: &'static str, active: bool) -> Stateful<Div> {
+fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
+    let title = title.into();
     row()
-        .id(title)
+        .id(title.clone())
         .justify_center()
         .h(px(23.))
         .rounded(px(4.))
@@ -119,23 +130,21 @@ impl Tracker {
                     }))
             }),
         );
-        let sort = segments().children(
-            [
-                (HistorySort::NewestFirst, "Newest first"),
-                (HistorySort::GameMode, "Game mode"),
-            ]
-            .into_iter()
-            .map(|(sort, title)| {
-                segment(title, sort == self.history_sort)
-                    .flex_1()
+        let modes = segments()
+            .flex_wrap()
+            .children(mode_options(games).map(|mode| {
+                let title = mode.map(mode_label).unwrap_or_else(|| "All modes".into());
+                segment(title, mode == self.mode_filter)
+                    .flex_grow()
+                    .flex_shrink_0()
+                    .px(px(if compact { 6. } else { 10. }))
                     .on_click(cx.listener(move |v, _, _, cx| {
-                        v.history_sort = sort;
+                        v.mode_filter = mode;
                         v.scroll_history_to_top();
                         cx.notify();
                     }))
-            }),
-        );
-        let indices = visible_indices(games, self.filter, self.history_sort);
+            }));
+        let indices = visible_indices(games, self.filter, self.mode_filter);
         let empty = indices.is_empty() && !games.is_empty();
         let list = uniform_list(
             "matches",
@@ -174,7 +183,7 @@ impl Tracker {
                             .child(heading("Match history", 22.))
                             .child(filter),
                     )
-                    .child(sort)
+                    .child(modes)
                     .when(!games.is_empty(), |c| {
                         c.child(form(&games[..games.len().min(20)]))
                     }),
@@ -202,10 +211,6 @@ impl Tracker {
     fn history_row(game: &Game, selected: Option<u64>, now: i64, cx: &Context<Self>) -> Div {
         let id = game.id;
         let selected = selected == Some(id);
-        let mode = match game.mode_name() {
-            Some(name) => SharedString::from(name),
-            None => format!("Deadlock #{}", game.mode).into(),
-        };
         let card = row()
             .id(("game", id))
             .relative()
@@ -261,7 +266,7 @@ impl Tracker {
                             .child(text(game.outcome(), 14., game.tint()))
                             .child(text(duration(game.duration), 13., MUTED)),
                     )
-                    .child(text(mode, 12., MUTED).truncate()),
+                    .child(text(mode_label(game.mode), 12., MUTED).truncate()),
             )
             .child(
                 column()
@@ -284,7 +289,7 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, HistorySort, visible_indices};
+    use super::{Filter, mode_options, visible_indices};
     use crate::model::{Game, Player, Team};
 
     fn game(mode: u32, winner: Team) -> Game {
@@ -311,41 +316,42 @@ mod tests {
     }
 
     #[test]
-    fn mode_order_groups_unknown_ids_and_keeps_book_order_within_each_mode() {
+    fn mode_filter_preserves_book_order_and_distinguishes_unknown_ids() {
         let games = [4, 12, 1, 2, 4, 12, 1].map(|mode| game(mode, Team::Amber));
         assert_eq!(
-            visible_indices(&games, Filter::All, HistorySort::GameMode),
-            [3, 1, 5, 2, 6, 0, 4]
+            mode_options(&games).collect::<Vec<_>>(),
+            [None, Some(1), Some(4), Some(2), Some(12)]
         );
         assert_eq!(
-            visible_indices(&games, Filter::All, HistorySort::NewestFirst),
+            visible_indices(&games, Filter::All, None),
             [0, 1, 2, 3, 4, 5, 6]
         );
+        assert_eq!(visible_indices(&games, Filter::All, Some(4)), [0, 4]);
+        assert_eq!(visible_indices(&games, Filter::All, Some(12)), [1, 5]);
     }
 
     #[test]
-    fn both_orders_respect_the_result_filter() {
+    fn result_and_mode_filters_intersect() {
         let games = [
             game(4, Team::Amber),
             game(4, Team::Sapphire),
             game(1, Team::Sapphire),
             game(1, Team::Amber),
         ];
+        assert_eq!(visible_indices(&games, Filter::Wins, None), [0, 3]);
+        assert_eq!(visible_indices(&games, Filter::Losses, None), [1, 2]);
+        assert_eq!(visible_indices(&games, Filter::Wins, Some(1)), [3]);
+        assert_eq!(visible_indices(&games, Filter::Losses, Some(4)), [1]);
+    }
+
+    #[test]
+    fn empty_history_and_empty_intersections_have_no_visible_rows() {
         assert_eq!(
-            visible_indices(&games, Filter::Wins, HistorySort::GameMode),
-            [3, 0]
+            mode_options(&[]).collect::<Vec<_>>(),
+            [None, Some(1), Some(4)]
         );
-        assert_eq!(
-            visible_indices(&games, Filter::Wins, HistorySort::NewestFirst),
-            [0, 3]
-        );
-        assert_eq!(
-            visible_indices(&games, Filter::Losses, HistorySort::GameMode),
-            [2, 1]
-        );
-        assert_eq!(
-            visible_indices(&games, Filter::Losses, HistorySort::NewestFirst),
-            [1, 2]
-        );
+        assert!(visible_indices(&[], Filter::All, None).is_empty());
+        let games = [game(4, Team::Amber), game(1, Team::Sapphire)];
+        assert!(visible_indices(&games, Filter::Wins, Some(1)).is_empty());
     }
 }
