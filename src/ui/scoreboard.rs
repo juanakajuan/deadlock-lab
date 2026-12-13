@@ -568,6 +568,51 @@ impl Tracker {
         game: Option<&Game>,
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
+    ) -> Div {
+        let tabs = [
+            (Detail::Scoreboard, "Scoreboard"),
+            (Detail::Compare, "Compare"),
+            (Detail::Timeline, "Timeline"),
+            (Detail::Heroes, "Hero stats"),
+        ];
+        let controls = history::segments().children(
+            tabs.into_iter()
+                .filter(|(tab, _)| self.view == View::History || *tab != Detail::Heroes)
+                .map(|(tab, name)| {
+                    history::segment(name, self.detail == tab)
+                        .px(px(14.))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.detail = tab;
+                            v.filters.focus = search::Focus::None;
+                            v.reset_details();
+                            cx.notify();
+                        }))
+                }),
+        );
+        column()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                row()
+                    .h(px(48.))
+                    .flex_none()
+                    .px(px(if viewport.width < px(COMPACT_WIDTH) {
+                        16.
+                    } else {
+                        24.
+                    }))
+                    .child(controls),
+            )
+            .child(self.detail_content(feed, game, viewport, cx))
+    }
+
+    fn detail_content(
+        &self,
+        feed: &Feed,
+        game: Option<&Game>,
+        viewport: Size<Pixels>,
+        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let compact = viewport.width < px(COMPACT_WIDTH);
         let pane = column()
@@ -576,9 +621,16 @@ impl Tracker {
             .overflow_y_scroll()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
             .px(px(if compact { 16. } else { 24. }))
-            .py(px(20.));
+            .pb(px(20.));
+        if self.detail == Detail::Heroes {
+            return pane.child(analytics::dashboard(
+                &feed.book.games,
+                self.filters.mode,
+                compact,
+            ));
+        }
         let Some(game) = game else {
             let offline = !feed.refreshing && feed.offline;
             let (title, hint) = if feed.refreshing {
@@ -613,6 +665,19 @@ impl Tracker {
                 });
         };
         let pane = pane.child(self.banner(game, compact, cx));
+        match self.detail {
+            Detail::Compare => {
+                return pane
+                    .child(analytics::comparison(&feed.book.games, game, compact).mt(px(18.)));
+            }
+            Detail::Timeline => {
+                if game.timeline.is_none() && feed.loading.contains(&game.id) {
+                    return pane.child(body("Loading timeline…", 14., MUTED).mt(px(20.)));
+                }
+                return pane.child(timeline::timeline(game, compact).mt(px(18.)));
+            }
+            _ => {}
+        }
         if game.roster.is_none() {
             if self.view == View::Saved && !feed.loading.contains(&game.id) {
                 return pane.child(
@@ -670,7 +735,7 @@ impl Tracker {
                 .map(|p| p.kills)
                 .sum::<u32>()
         };
-        let height = ((f32::from(viewport.height) - 461.) / 12.)
+        let height = ((f32::from(viewport.height) - 489.) / 12.)
             .clamp(35., 54.)
             .floor();
         pane.child(

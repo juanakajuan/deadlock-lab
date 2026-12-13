@@ -1,6 +1,18 @@
 # Deadlock Lab
 
-A Rust and GPUI desktop tracker for finished Deadlock matches. Browse your last 100 published games, filter wins and losses, and sort both teams by kills, deaths, assists, souls, damage, or healing. Choose **More stats** to sort by level, last hits, denies, player damage taken, or objective damage. The win rate uses your last 20 wins and losses in the selected mode, excluding penalties and unscored games. The crown marks the winning team, not the team with more kills.
+A Rust and GPUI desktop tracker for finished Deadlock matches. Browse your last 100 published games, filter wins and losses, and sort both teams by kills, deaths, assists, souls, damage, or healing. Choose **More stats** to sort by level, last hits, denies, player damage taken, or objective damage. The win rate uses your last 20 wins and losses for the selected mode and hero, excluding penalties and unscored games. The crown marks the winning team, not the team with more kills.
+
+## Review your matches
+
+- **Today** shows wins, losses, playtime and MVP awards for loaded matches that started today in local time. The session covers all modes, regardless of filters.
+- Click a **Top Heroes** row to filter by that hero. Click it again to clear the filter, or choose **All heroes**. Press **Ctrl+F** to search the last 100 matches by hero name or part of a match ID. Press **Escape** to clear the search. The last 20 summary follows the mode and hero, not search or win/loss filters.
+- **Compare** shows how a match differs from earlier scored games on the same hero in the same mode. A dash means data is missing. **Games used** shows how many earlier games contributed to each average.
+- **Hero stats** shows records and hero performance for scored games in the selected mode. A fraction on a record shows how many games reported that stat. Best and worst labels require at least five games per hero and different win rates.
+- **Timeline** shows team souls at times when every player has a sample. Lead changes reflect observations, not exact crossover times. The event list includes recognized item purchases, objective destructions and Mid Boss kills when reported. Items absent from the bundled upgrade list are omitted.
+
+Choose **Bookmark** or **Add note** to keep a match beyond the last 100 games. Press **Enter** to save a note or **Escape** to cancel. Open **Saved** to revisit a match. Click **Saved** in the match banner to remove it after confirmation. Each account has its own local `saved-<account>.json` file. A match saved before its scoreboard arrives can fill in while it remains in recent history.
+
+When a new match arrives during review, **Open new match** appears in the toolbar. Clicking it returns to history, clears filters and opens the latest match.
 
 ## Run
 

@@ -486,6 +486,7 @@ mod tests {
         let mut feed = Feed::from_cache(1, Library::default(), tx);
         let mut game = cached_roster();
         game.details_checked = true;
+        game.timeline = Some(vec![]);
         feed.book.merge([game.clone()]);
         feed.reconcile_selection(None);
         assert_eq!((feed.selected, feed.new_match), (Some(2), None));

@@ -1,8 +1,10 @@
+mod analytics;
 mod history;
 mod saved;
 mod scoreboard;
 mod scroll;
 mod search;
+mod timeline;
 
 use scroll::Glide;
 
@@ -273,7 +275,16 @@ enum View {
     Saved,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Detail {
+    Scoreboard,
+    Compare,
+    Timeline,
+    Heroes,
+}
+
 pub struct Tracker {
+    detail: Detail,
     local: Local,
     view: View,
     saved: saved::Saved,
@@ -302,6 +313,7 @@ impl Tracker {
             focus,
             local,
             view: View::History,
+            detail: Detail::Scoreboard,
             saved: saved::Saved::default(),
             feed: None,
             subscription: None,
@@ -369,6 +381,7 @@ impl Tracker {
     }
 
     fn reset_account(&mut self) {
+        self.detail = Detail::Scoreboard;
         self.filters = HistoryFilters::default();
         self.scrollbar_drag = None;
         self.hovered_scrollbar = None;
@@ -457,6 +470,9 @@ impl Tracker {
                     };
                     if let Some(&i) = indices.get(index) {
                         feed.select(games[i].id);
+                        if self.detail == Detail::Heroes {
+                            self.detail = Detail::Scoreboard;
+                        }
                         self.history_glide = None;
                         self.reveal_history_row(index);
                         self.reset_details();
@@ -488,6 +504,8 @@ impl Tracker {
                             .px(px(12.))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.view = view;
+                                v.detail = Detail::Scoreboard;
+                                v.filters.focus = search::Focus::None;
                                 if view == View::History {
                                     v.align_selection();
                                 }

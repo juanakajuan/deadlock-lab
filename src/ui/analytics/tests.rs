@@ -55,6 +55,8 @@ fn per_minute_averages_count_reported_zeros_but_skip_missing_values_and_zero_dur
     untimed.me.healing = Some(2000);
     let games = [&fast, &slow, &untimed];
     assert_eq!(Metric::SoulsPerMinute.average(&games), (Some(750.), 2));
+    assert_eq!(Metric::LastHitsPerMinute.value(&fast), Some(4.2));
+    assert_eq!(Metric::LastHitsPerMinute.value(&untimed), None);
     assert_eq!(Metric::DamagePerMinute.average(&games), (Some(1250.), 2));
     assert_eq!(Metric::HealingPerMinute.average(&games), (Some(0.), 1));
     assert_eq!(

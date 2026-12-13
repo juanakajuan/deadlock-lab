@@ -141,12 +141,14 @@ impl Saved {
             return;
         }
         let roster = |game: &Game| {
-            games
-                .iter()
-                .find(|g| g.id == game.id && g.me.account == game.me.account && g.roster.is_some())
+            games.iter().find(|g| {
+                g.id == game.id
+                    && g.me.account == game.me.account
+                    && g.roster.is_some()
+                    && (game.roster.is_none() || (game.timeline.is_none() && g.timeline.is_some()))
+            })
         };
         if let Some(Dialog::Edit(game, _)) = &mut self.dialog
-            && game.roster.is_none()
             && let Some(full) = roster(game)
         {
             *game = full.clone();
@@ -155,7 +157,7 @@ impl Saved {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.game.roster.is_none())
+            .filter(|(_, b)| b.game.timeline.is_none() || b.game.roster.is_none())
             .filter_map(|(i, b)| roster(&b.game).map(|game| (i, game)))
             .collect();
         if !upgrades.is_empty() {
@@ -676,6 +678,21 @@ mod tests {
             assert_eq!(reloaded.find(1).unwrap().note, "Review");
             assert_eq!(reloaded.find(1).unwrap().game, game(7, 1));
             assert_eq!(reloaded.find(2).unwrap().game, game(7, 2));
+        });
+    }
+
+    #[test]
+    fn a_late_timeline_updates_the_saved_scoreboard_without_losing_notes() {
+        with_local(|local| {
+            let mut saved = Saved::load(local, 7);
+            let mut full = game(7, 1);
+            assert!(saved.save(local, full.clone(), "Review".into()));
+            full.timeline = Some(vec![]);
+            saved.complete(local, &[full.clone()]);
+            let reloaded = Saved::load(local, 7);
+            let entry = reloaded.find(1).unwrap();
+            assert_eq!(entry.game, full);
+            assert_eq!(entry.note, "Review");
         });
     }
 

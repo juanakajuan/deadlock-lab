@@ -40,6 +40,10 @@ fn record_card(
     compact: bool,
 ) -> Div {
     let record = metric.record(games);
+    let reported = games
+        .iter()
+        .filter(|game| metric.value(game).is_some())
+        .count();
     let size = if compact { 21. } else { 25. };
     panel()
         .flex_1()
@@ -49,7 +53,14 @@ fn record_card(
             row()
                 .gap(px(6.))
                 .child(icon(icon_name, 14., GOLD))
-                .child(label(name)),
+                .child(label(name))
+                .when(reported < games.len(), |r| {
+                    r.child(div().flex_1()).child(text(
+                        format!("{reported}/{}", games.len()),
+                        12.,
+                        MUTED,
+                    ))
+                }),
         )
         .child(
             ellipsis(
@@ -265,6 +276,7 @@ pub(super) fn comparison(games: &[Game], game: &Game, compact: bool) -> Div {
         (Metric::Deaths, "Deaths"),
         (Metric::Assists, "Assists"),
         (Metric::SoulsPerMinute, "Souls/min"),
+        (Metric::LastHitsPerMinute, "Last hits/min"),
         (Metric::DamagePerMinute, "Damage/min"),
         (Metric::HealingPerMinute, "Healing/min"),
     ];

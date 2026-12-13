@@ -27,7 +27,7 @@ impl Filter {
 #[derive(Default)]
 pub(super) struct HistoryFilters {
     result: Filter,
-    mode: Option<GameMode>,
+    pub(super) mode: Option<GameMode>,
     pub(super) hero: Option<u32>,
     pub(super) query: String,
     pub(super) focus: search::Focus,
@@ -583,6 +583,9 @@ impl Tracker {
             )
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.feed.as_mut().unwrap().select(id);
+                if v.detail == Detail::Heroes {
+                    v.detail = Detail::Scoreboard;
+                }
                 v.reset_details();
                 cx.notify();
             }));
