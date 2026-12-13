@@ -6,6 +6,7 @@ Start each journey with [drive](../SKILL.md#launch) from a clean account dialog.
 - [Match history](history.md) requires published wins and losses.
 - [Scoreboard](scoreboard.md) requires a full match with distinct stats.
 - [Copy match ID](copy.md) also requires xclip.
+- [Match review](review.md) covers comparisons, timelines, records, bookmarks and notes.
 
 ## Live baseline
 
@@ -22,4 +23,4 @@ snap baseline
 BASH
 ```
 
-Inspect baseline.png for the selected match and two rosters. If the provider is slow, wait for the visible state with a longer bounded poll. A timeout, unavailable account, missing data or ambiguous label is not a pass. Record outcomes under the printed proof directory before sharing any conclusions.
+Inspect baseline.png for the selected match and two rosters. The Scoreboard tab can appear before the rows load. Don't accept the tab alone. If the provider is slow, wait for the visible state with a longer bounded poll. A timeout, unavailable account, missing data or ambiguous label is not a pass. Record outcomes under the printed proof directory before sharing any conclusions.
