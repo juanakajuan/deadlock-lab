@@ -55,6 +55,101 @@ fn ago(game: &Game, now: i64) -> String {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct HeroSummary {
+    hero: u32,
+    wins: usize,
+    games: usize,
+}
+
+impl HeroSummary {
+    fn win_rate(self) -> f32 {
+        if self.games == 0 {
+            0.
+        } else {
+            100. * self.wins as f32 / self.games as f32
+        }
+    }
+}
+
+fn top_heroes(games: &[Game], mode: Option<GameMode>, limit: usize) -> Vec<HeroSummary> {
+    let mut totals: HashMap<u32, (usize, usize)> = HashMap::new();
+    for game in games
+        .iter()
+        .filter(|g| mode.is_none_or(|m| g.game_mode() == m))
+    {
+        let win = match game.result() {
+            Outcome::Win => true,
+            Outcome::Loss => false,
+            _ => continue,
+        };
+        let entry = totals.entry(game.me.hero).or_insert((0, 0));
+        entry.0 += usize::from(win);
+        entry.1 += 1;
+    }
+    let mut summaries: Vec<HeroSummary> = totals
+        .into_iter()
+        .map(|(hero, (wins, games))| HeroSummary { hero, wins, games })
+        .collect();
+    summaries.sort_by(|a, b| {
+        b.games
+            .cmp(&a.games)
+            .then_with(|| b.wins.cmp(&a.wins))
+            .then_with(|| a.hero.cmp(&b.hero))
+    });
+    summaries.truncate(limit);
+    summaries
+}
+
+fn top_heroes_panel(heroes: &[HeroSummary]) -> Div {
+    column()
+        .gap(px(6.))
+        .child(label("TOP HEROES"))
+        .child(column().gap(px(4.)).children(heroes.iter().map(|&hero| {
+            let rate_color = if hero.wins * 2 >= hero.games {
+                WIN
+            } else {
+                LOSS
+            };
+            row()
+                .w_full()
+                .min_w_0()
+                .h(px(30.))
+                .px(px(8.))
+                .gap(px(8.))
+                .rounded(px(RADIUS_SM))
+                .bg(rgb(BG))
+                .border_1()
+                .border_color(rgb(BORDER_SUBTLE))
+                .child(
+                    portrait(hero.hero, true)
+                        .size(px(22.))
+                        .rounded(px(RADIUS_XS))
+                        .object_fit(ObjectFit::Contain),
+                )
+                .child(
+                    ellipsis(hero_name(hero.hero), 13., TEXT)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex_1(),
+                )
+                .child(
+                    text(
+                        format!("{}–{}", hero.wins, hero.games - hero.wins),
+                        12.,
+                        MUTED,
+                    )
+                    .flex_none(),
+                )
+                .child(
+                    text(format!("{:.0}%", hero.win_rate()), 13., rate_color)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .w(px(34.))
+                        .text_right()
+                        .flex_none(),
+                )
+        })))
+}
+
 fn form(games: &[&Game]) -> Div {
     let n = games.len();
     if n == 0 {
@@ -177,6 +272,7 @@ impl Tracker {
             .filter(|g| matches!(g.result(), Outcome::Win | Outcome::Loss))
             .take(20)
             .collect();
+        let heroes = top_heroes(games, self.mode_filter, 3);
         let indices = visible_indices(games, self.filter, self.mode_filter);
         let empty = indices.is_empty() && !games.is_empty();
         let content = if empty {
@@ -253,7 +349,8 @@ impl Tracker {
                             .child(filter),
                     )
                     .child(modes)
-                    .when(!mode_games.is_empty(), |c| c.child(form(&mode_games))),
+                    .when(!mode_games.is_empty(), |c| c.child(form(&mode_games)))
+                    .when(!heroes.is_empty(), |c| c.child(top_heroes_panel(&heroes))),
             )
             .child(content)
     }
@@ -371,8 +468,8 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, mode_options, visible_indices};
-    use crate::model::{Game, GameMode, Player, Team};
+    use super::{Filter, HeroSummary, mode_options, top_heroes, visible_indices};
+    use crate::model::{Game, GameMode, Outcome, Player, Team};
 
     fn game(mode: u32, match_mode: Option<u32>, winner: Team) -> Game {
         Game {
@@ -511,5 +608,200 @@ mod tests {
             game(1, Some(1), Team::Amber),
         ];
         assert!(visible_indices(&games, Filter::Wins, Some(GameMode::Ranked)).is_empty());
+    }
+
+    fn hero_game(
+        hero: u32,
+        mode: u32,
+        match_mode: Option<u32>,
+        winner: Team,
+        outcome: Option<Outcome>,
+    ) -> Game {
+        let mut g = game(mode, match_mode, winner);
+        g.me.hero = hero;
+        g.me.outcome = outcome;
+        g
+    }
+
+    #[test]
+    fn top_heroes_ranks_by_games_then_wins_then_hero_id_and_respects_limit() {
+        let games = [
+            hero_game(10, 1, None, Team::Amber, None),
+            hero_game(10, 1, None, Team::Sapphire, None),
+            hero_game(10, 1, None, Team::Amber, None),
+            hero_game(5, 1, None, Team::Amber, None),
+            hero_game(5, 1, None, Team::Amber, None),
+            hero_game(2, 1, None, Team::Amber, None),
+            hero_game(2, 1, None, Team::Amber, None),
+            hero_game(8, 1, None, Team::Amber, None),
+            hero_game(8, 1, None, Team::Sapphire, None),
+            hero_game(1, 1, None, Team::Amber, None),
+        ];
+        assert_eq!(
+            top_heroes(&games, None, 3),
+            vec![
+                HeroSummary {
+                    hero: 10,
+                    wins: 2,
+                    games: 3,
+                },
+                HeroSummary {
+                    hero: 2,
+                    wins: 2,
+                    games: 2,
+                },
+                HeroSummary {
+                    hero: 5,
+                    wins: 2,
+                    games: 2,
+                },
+            ]
+        );
+        let fewer = [
+            hero_game(7, 1, None, Team::Amber, None),
+            hero_game(3, 1, None, Team::Sapphire, None),
+        ];
+        assert_eq!(
+            top_heroes(&fewer, None, 3),
+            vec![
+                HeroSummary {
+                    hero: 7,
+                    wins: 1,
+                    games: 1,
+                },
+                HeroSummary {
+                    hero: 3,
+                    wins: 0,
+                    games: 1,
+                },
+            ]
+        );
+        assert!(top_heroes(&[], None, 3).is_empty());
+    }
+
+    #[test]
+    fn top_heroes_filters_by_mode_and_aggregates_all_loaded_games() {
+        let mut games = Vec::new();
+        for _ in 0..25 {
+            games.push(hero_game(1, 1, Some(1), Team::Amber, None));
+        }
+        games.push(hero_game(2, 1, Some(4), Team::Amber, None));
+        games.push(hero_game(2, 1, Some(4), Team::Sapphire, None));
+        games.push(hero_game(3, 1, Some(4), Team::Amber, None));
+        games.push(hero_game(4, 4, None, Team::Sapphire, None));
+        games.push(hero_game(4, 4, Some(4), Team::Amber, None));
+
+        assert_eq!(
+            top_heroes(&games, None, 3),
+            vec![
+                HeroSummary {
+                    hero: 1,
+                    wins: 25,
+                    games: 25,
+                },
+                HeroSummary {
+                    hero: 2,
+                    wins: 1,
+                    games: 2,
+                },
+                HeroSummary {
+                    hero: 4,
+                    wins: 1,
+                    games: 2,
+                },
+            ]
+        );
+        assert_eq!(
+            top_heroes(&games, Some(GameMode::Standard), 3),
+            vec![HeroSummary {
+                hero: 1,
+                wins: 25,
+                games: 25,
+            }]
+        );
+        assert_eq!(
+            top_heroes(&games, Some(GameMode::Ranked), 3),
+            vec![
+                HeroSummary {
+                    hero: 2,
+                    wins: 1,
+                    games: 2,
+                },
+                HeroSummary {
+                    hero: 3,
+                    wins: 1,
+                    games: 1,
+                },
+            ]
+        );
+        assert_eq!(
+            top_heroes(&games, Some(GameMode::StreetBrawl), 3),
+            vec![HeroSummary {
+                hero: 4,
+                wins: 1,
+                games: 2,
+            }]
+        );
+    }
+
+    #[test]
+    fn top_heroes_excludes_unscored_outcomes() {
+        let games = [
+            hero_game(1, 1, None, Team::Amber, None),
+            hero_game(1, 1, None, Team::Amber, Some(Outcome::NotScored)),
+            hero_game(1, 1, None, Team::Sapphire, Some(Outcome::Penalized)),
+            hero_game(1, 1, None, Team::Amber, Some(Outcome::PartyPenalty)),
+            hero_game(2, 1, None, Team::Amber, Some(Outcome::NotScored)),
+            hero_game(3, 1, None, Team::Sapphire, Some(Outcome::Penalized)),
+            hero_game(4, 1, None, Team::Amber, Some(Outcome::PartyPenalty)),
+        ];
+        assert_eq!(
+            top_heroes(&games, None, 3),
+            vec![HeroSummary {
+                hero: 1,
+                wins: 1,
+                games: 1,
+            }]
+        );
+    }
+
+    #[test]
+    fn hero_summary_win_rate_handles_zero_and_scored_games() {
+        assert_eq!(
+            HeroSummary {
+                hero: 1,
+                wins: 0,
+                games: 0,
+            }
+            .win_rate(),
+            0.
+        );
+        assert_eq!(
+            HeroSummary {
+                hero: 1,
+                wins: 0,
+                games: 4,
+            }
+            .win_rate(),
+            0.
+        );
+        assert_eq!(
+            HeroSummary {
+                hero: 1,
+                wins: 3,
+                games: 4,
+            }
+            .win_rate(),
+            75.
+        );
+        assert_eq!(
+            HeroSummary {
+                hero: 1,
+                wins: 5,
+                games: 5,
+            }
+            .win_rate(),
+            100.
+        );
     }
 }
