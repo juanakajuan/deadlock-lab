@@ -1,4 +1,5 @@
 mod history;
+mod saved;
 mod scoreboard;
 mod scroll;
 mod search;
@@ -266,8 +267,16 @@ struct AccountEntry {
     invalid: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    History,
+    Saved,
+}
+
 pub struct Tracker {
     local: Local,
+    view: View,
+    saved: saved::Saved,
     feed: Option<Feed>,
     subscription: Option<Task<()>>,
     focus: FocusHandle,
@@ -292,6 +301,8 @@ impl Tracker {
         let mut tracker = Self {
             focus,
             local,
+            view: View::History,
+            saved: saved::Saved::default(),
             feed: None,
             subscription: None,
             account: None,
@@ -316,6 +327,9 @@ impl Tracker {
 
     fn connect(&mut self, id: u32, cx: &mut Context<Self>) {
         let (feed, rx) = Feed::connect(id, &self.local);
+        self.view = View::History;
+        self.saved = saved::Saved::load(&self.local, id);
+        self.saved.complete(&self.local, &feed.book.games);
         self.feed = Some(feed);
         self.account = None;
         self.reset_account();
@@ -327,9 +341,13 @@ impl Tracker {
                         let old = feed.selected;
                         let changed = feed.apply(event, &view.local);
                         if changed {
-                            view.align_selection();
+                            view.saved.complete(&view.local, &feed.book.games);
+                            if view.view == View::History {
+                                view.align_selection();
+                            }
                         }
-                        if old != view.feed.as_ref().unwrap().selected {
+                        if view.view == View::History && old != view.feed.as_ref().unwrap().selected
+                        {
                             view.reset_details();
                         }
                         let expired = view
@@ -413,10 +431,16 @@ impl Tracker {
                 }
                 _ => return,
             }
+        } else if self.saved.dialog_open() {
+            self.note_key(key, cx);
         } else if let Some(feed) = &mut self.feed {
             match key.key.as_str() {
                 "r" if modified => feed.refresh(),
-                "up" | "down" if !key.modifiers.modified() => {
+                "up" | "down" if self.view == View::Saved && !key.modifiers.modified() => {
+                    self.saved.step(key.key == "down");
+                    self.reset_details();
+                }
+                "up" | "down" if self.view == View::History && !key.modifiers.modified() => {
                     let games = &feed.book.games;
                     let indices: Vec<_> = self.filters.visible_indices(games).collect();
                     if indices.is_empty() {
@@ -438,7 +462,8 @@ impl Tracker {
                         self.reset_details();
                     }
                 }
-                _ => return self.search_key(key, cx),
+                _ if self.view == View::History => return self.search_key(key, cx),
+                _ => return,
             }
         }
         cx.notify();
@@ -456,6 +481,22 @@ impl Tracker {
             .gap(px(12.))
             .child(artwork("eye.png").size(px(32.)))
             .child(heading("Deadlock Lab", 24.).text_color(rgb(BRAND)))
+            .when(self.feed.is_some(), |bar| {
+                bar.child(history::segments().children(
+                    [(View::History, "History"), (View::Saved, "Saved")].map(|(view, name)| {
+                        history::segment(name, self.view == view)
+                            .px(px(12.))
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.view = view;
+                                if view == View::History {
+                                    v.align_selection();
+                                }
+                                v.reset_details();
+                                cx.notify();
+                            }))
+                    }),
+                ))
+            })
             .child(div().flex_1())
             .when_some(self.feed.as_ref(), |bar, feed| {
                 let (color, status) = if self.account_save_error {
@@ -493,6 +534,7 @@ impl Tracker {
                             .flex_none()
                             .child(text(format!("Open new match #{id}"), 14., GOLD))
                             .on_click(cx.listener(move |v, _, _, cx| {
+                                v.view = View::History;
                                 v.reset_account();
                                 v.feed.as_mut().unwrap().select(id);
                                 cx.notify();
@@ -747,18 +789,26 @@ impl Render for Tracker {
             .on_key_down(cx.listener(Self::key))
             .child(self.toolbar(cx))
             .when_some(self.feed.as_ref(), |root, feed| {
-                root.child(
-                    div()
+                root.child(match self.view {
+                    View::History => div()
                         .flex()
                         .flex_1()
                         .min_h_0()
                         .w_full()
                         .child(self.history(feed, compact, viewport.height, cx))
-                        .child(self.details(feed, viewport, cx)),
-                )
+                        .child(self.details(feed, feed.game(), viewport, cx)),
+                    View::Saved => self.saved_view(feed, viewport, cx),
+                })
             })
-            .when(self.feed.is_some() && self.account.is_none(), |root| {
-                root.child(self.scroll_overlay(cx))
+            .when(
+                self.feed.is_some()
+                    && self.account.is_none()
+                    && !self.saved.dialog_open()
+                    && self.view == View::History,
+                |root| root.child(self.scroll_overlay(cx)),
+            )
+            .when(self.saved.dialog_open(), |root| {
+                root.child(self.note_dialog(cx))
             })
             .when_some(self.account.as_ref(), |root, entry| {
                 root.child(self.account_dialog(entry, cx))

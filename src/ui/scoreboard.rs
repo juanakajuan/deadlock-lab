@@ -324,7 +324,8 @@ impl Tracker {
                                 row()
                                     .gap(px(10.))
                                     .child(copy)
-                                    .when_some(me.award, |r, award| r.child(award_badge(award))),
+                                    .when_some(me.award, |r, award| r.child(award_badge(award)))
+                                    .child(self.bookmark_controls(game, cx)),
                             )
                             .child(
                                 row()
@@ -564,6 +565,7 @@ impl Tracker {
     pub(super) fn details(
         &self,
         feed: &Feed,
+        game: Option<&Game>,
         viewport: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -577,7 +579,7 @@ impl Tracker {
             .h_full()
             .px(px(if compact { 16. } else { 24. }))
             .py(px(20.));
-        let Some(game) = feed.game() else {
+        let Some(game) = game else {
             let offline = !feed.refreshing && feed.offline;
             let (title, hint) = if feed.refreshing {
                 ("Loading match history", "Requesting your recent games…")
@@ -612,6 +614,16 @@ impl Tracker {
         };
         let pane = pane.child(self.banner(game, compact, cx));
         if game.roster.is_none() {
+            if self.view == View::Saved && !feed.loading.contains(&game.id) {
+                return pane.child(
+                    body(
+                        "This match was saved before the full scoreboard was available.",
+                        14.,
+                        MUTED,
+                    )
+                    .mt(px(20.)),
+                );
+            }
             let loading = feed.loading.contains(&game.id);
             let offline = !loading && feed.offline;
             let (title, hint) = if loading {
