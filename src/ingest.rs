@@ -51,7 +51,7 @@ impl IngestLog {
                     continue;
                 };
                 let id = row.match_id.get();
-                if row.ingested_at >= cutoff && !self.seen.contains(&id) {
+                if (cutoff..=now + 300).contains(&row.ingested_at) && !self.seen.contains(&id) {
                     let at = self.pending.entry(id).or_default();
                     *at = (*at).max(row.ingested_at);
                 }
@@ -110,6 +110,12 @@ mod tests {
         let mut file = File::create(&path).unwrap();
         assert!(log.poll(&path).unwrap().is_empty());
         writeln!(file, "{}\n{}", row(77, 0), row(99, 21601)).unwrap();
+        writeln!(
+            file,
+            "{}",
+            serde_json::json!({"match_id": 88, "ingested_at": u64::MAX})
+        )
+        .unwrap();
         assert_eq!(log.poll(&path).unwrap(), [77]);
         drop(file);
         fs::rename(&path, dir.path().join("old")).unwrap();

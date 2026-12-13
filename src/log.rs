@@ -13,6 +13,7 @@ struct Cursor {
     offset: u64,
     tail: Vec<u8>,
     active: Option<u64>,
+    creation: Option<(u64, Vec<u8>)>,
 }
 
 impl MatchLog {
@@ -36,9 +37,21 @@ impl MatchLog {
         let overlap = old.tail.len() as u64;
         file.seek(SeekFrom::Start(old.offset - overlap))?;
         (&mut file).take(overlap).read_to_end(&mut next.tail)?;
-        if next.created == old.created && next.tail == old.tail {
+        let unchanged = if let Some((offset, expected)) = &old.creation {
+            let mut actual = Vec::new();
+            file.seek(SeekFrom::Start(*offset))?;
+            (&mut file)
+                .take(expected.len() as u64)
+                .read_to_end(&mut actual)?;
+            file.seek(SeekFrom::Start(old.offset))?;
+            actual == *expected
+        } else {
+            true
+        };
+        if unchanged && next.created == old.created && next.tail == old.tail {
             next.offset = old.offset;
             next.active = old.active;
+            next.creation.clone_from(&old.creation);
         } else {
             file.rewind()?;
             next.tail.clear();
@@ -56,7 +69,14 @@ impl MatchLog {
             next.offset += n as u64;
             next.tail.extend_from_slice(&line[n.saturating_sub(256)..]);
             next.tail.drain(..next.tail.len().saturating_sub(256));
+            let previous = next.active;
             ids.extend(completed(&line, &mut next.active));
+            if next.active != previous {
+                let len = n.min(128);
+                next.creation = next
+                    .active
+                    .map(|_| (next.offset - len as u64, line[n - len..].to_vec()));
+            }
         }
         self.cursor = next;
         ids.retain(|id| self.seen.insert(*id));
@@ -110,6 +130,21 @@ mod tests {
         writeln!(file, "Lobby 4 for Match 31 destroyed")?;
         assert!(log.poll(&path)?.is_empty());
         fs::remove_file(path)
+    }
+
+    #[test]
+    fn rewrite_with_same_tail_tracks_new_match() -> io::Result<()> {
+        let file = tempfile::NamedTempFile::new()?;
+        let mut log = MatchLog::default();
+        let prefix = |id| format!("Lobby 1 for Match {id} created\n{}\n", "x".repeat(300));
+        fs::write(file.path(), prefix(21))?;
+        assert!(log.poll(file.path())?.is_empty());
+        fs::write(
+            file.path(),
+            prefix(22) + "OnGameStateChanged: PostGame (8)\n",
+        )?;
+        assert_eq!(log.poll(file.path())?, [22]);
+        Ok(())
     }
 
     #[test]

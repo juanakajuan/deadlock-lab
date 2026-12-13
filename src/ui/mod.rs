@@ -15,7 +15,7 @@ use gpui::{prelude::*, *};
 use crate::{
     feed::{Feed, SyncSource},
     local::{Local, account_id},
-    model::{Award, Game, GameMode, Team},
+    model::{Award, Game, GameMode, Outcome, Team},
 };
 
 use history::{Filter, visible_indices};
@@ -235,14 +235,21 @@ fn mode_label(mode: GameMode) -> SharedString {
 }
 
 impl Game {
-    fn won(&self) -> bool {
-        self.winner == self.me.team
-    }
     fn tint(&self) -> u32 {
-        if self.won() { WIN } else { LOSS }
+        match self.result() {
+            Outcome::Win => WIN,
+            Outcome::Loss => LOSS,
+            _ => MUTED,
+        }
     }
     fn outcome(&self) -> &'static str {
-        if self.won() { "Victory" } else { "Defeat" }
+        match self.result() {
+            Outcome::Win => "Victory",
+            Outcome::Loss => "Defeat",
+            Outcome::Penalized => "Penalized",
+            Outcome::PartyPenalty => "Party penalty",
+            Outcome::NotScored => "Not scored",
+        }
     }
     fn kda(&self) -> String {
         format!(
@@ -264,6 +271,7 @@ pub struct Tracker {
     subscription: Option<Task<()>>,
     focus: FocusHandle,
     account: Option<AccountEntry>,
+    account_save_error: bool,
     filter: Filter,
     mode_filter: Option<GameMode>,
     sort: Sort,
@@ -287,6 +295,7 @@ impl Tracker {
             feed: None,
             subscription: None,
             account: None,
+            account_save_error: false,
             filter: Filter::All,
             mode_filter: None,
             sort: Sort::default(),
@@ -318,7 +327,10 @@ impl Tracker {
                         let feed = view.feed.as_mut().unwrap();
                         let old = feed.selected;
                         let changed = feed.apply(event, &view.local);
-                        if old != feed.selected {
+                        if changed {
+                            view.align_selection();
+                        }
+                        if old != view.feed.as_ref().unwrap().selected {
                             view.reset_details();
                         }
                         let expired = view
@@ -360,7 +372,12 @@ impl Tracker {
                 .read_from_clipboard()
                 .and_then(|item| item.text())
                 .unwrap_or_default();
-            entry.input = value.trim().chars().take(100).collect();
+            let value = value.trim();
+            entry.input = if value.len() <= 512 {
+                value.to_owned()
+            } else {
+                String::new()
+            };
             entry.invalid = account_id(&entry.input).is_none();
         }
         cx.notify();
@@ -369,9 +386,8 @@ impl Tracker {
     fn submit(&mut self, cx: &mut Context<Self>) {
         if let Some(entry) = &mut self.account {
             if let Some(id) = account_id(&entry.input) {
-                let save_error = self.local.save("account", &id).is_err();
+                self.account_save_error = self.local.save("account", &id).is_err();
                 self.connect(id, cx);
-                self.feed.as_mut().unwrap().save_error = save_error;
             } else {
                 entry.invalid = true;
             }
@@ -383,17 +399,19 @@ impl Tracker {
         let key = &event.keystroke;
         let modified = key.modifiers.control || key.modifiers.platform;
         if let Some(entry) = &mut self.account {
-            entry.invalid = false;
             match key.key.as_str() {
                 "escape" if self.feed.is_some() => self.account = None,
                 "enter" => self.submit(cx),
                 "v" if modified => self.paste(cx),
-                "a" if modified => entry.input.clear(),
+                "a" if modified => *entry = AccountEntry::default(),
                 "backspace" => {
-                    entry.input.pop();
+                    if entry.input.pop().is_some() {
+                        entry.invalid = false;
+                    }
                 }
                 n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && entry.input.len() < 20 => {
-                    entry.input.push_str(n)
+                    entry.input.push_str(n);
+                    entry.invalid = false;
                 }
                 _ => return,
             }
@@ -442,7 +460,11 @@ impl Tracker {
             .child(heading("Deadlock Lab", 24.).text_color(rgb(BRAND)))
             .child(div().flex_1())
             .when_some(self.feed.as_ref(), |bar, feed| {
-                let (color, status) = if feed.save_error {
+                let (color, status) = if self.account_save_error {
+                    (LOSS, "Account not saved".into())
+                } else if feed.cache_unreadable {
+                    (LOSS, "Cache unreadable · Saving paused".into())
+                } else if feed.save_error {
                     (LOSS, "Could not save locally".into())
                 } else if feed.offline {
                     (LOSS, "History offline · Retrying".into())

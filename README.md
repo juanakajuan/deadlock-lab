@@ -1,10 +1,10 @@
 # Deadlock Lab
 
-A Rust and GPUI desktop tracker for finished Deadlock matches. Browse your last 100 published games, filter wins and losses, and sort both teams by kills, deaths, assists, souls, damage, or healing. The crown marks the winning team, not the team with more kills.
+A Rust and GPUI desktop tracker for finished Deadlock matches. Browse your last 100 published games, filter wins and losses, and sort both teams by kills, deaths, assists, souls, damage, or healing. Choose **More stats** to sort by level, last hits, denies, player damage taken, or boss damage. The win rate uses your last 20 wins and losses in the selected mode, excluding penalties and unscored games. The crown marks the winning team, not the team with more kills.
 
 ## Run
 
-On a fresh clone, use Python 3 with Pillow to download the artwork and fonts before building:
+On Linux, install the development packages for libxcb, libxkbcommon and libxkbcommon-x11, plus a Vulkan driver. On a fresh clone, use Python 3 with Pillow (including WebP support) to download the artwork and fonts before building:
 
 ```sh
 python3 -m venv .venv
@@ -24,12 +24,13 @@ The app looks for the most recently used Deadlock account in your Steam installa
 
 ## Linux desktop icon
 
-To show the eye icon in the task manager and add Deadlock Lab to the app menu, run these commands from the project root. They require `desktop-file-utils`.
+To show the eye icon in the task manager and add Deadlock Lab to the app menu, run these commands from the project root. They require Bash and `desktop-file-utils`.
 
-```sh
+```bash
 cargo build --locked
+binary=$(realpath "${CARGO_TARGET_DIR:-target}/debug/deadlock-lab")
 desktop-file-install --dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications" \
-  --set-key=Exec --set-value="\"$PWD/target/debug/deadlock-lab\"" \
+  --set-key=Exec --set-value="\"${binary//%/%%}\"" \
   --set-key=Icon --set-value="$PWD/assets/eye.png" deadlock-lab.desktop
 ```
 
@@ -55,6 +56,7 @@ If you already use Deadlock API Ingest, the tracker also checks `$XDG_DATA_HOME/
 
 - **Up / Down** selects a match. **Ctrl+R** refreshes. Click the match number to copy it.
 - Click a scoreboard column twice to reverse the order. A dash means the provider did not return that statistic.
+- **Cache unreadable** means the app has paused local match saves to protect the existing file. Restore access or move the affected account’s JSON file to a backup location, then restart the app.
 - Set `DEADLOCK_ACCOUNT` to override account selection at startup.
 - On Linux the app saves the selected account, recent matches, and player names in `$XDG_DATA_HOME/deadlock-lab`, or `~/.local/share/deadlock-lab` by default. It sends account and match IDs to [Deadlock API](https://api.deadlock-api.com/). It does not upload logs, access game memory, or modify Steam files.
 
@@ -72,5 +74,7 @@ To test the direct lookup, set `DEADLOCK_ACCOUNT` and `DEADLOCK_MATCH` to your n
 ## Artwork
 
 Hero portraits, team emblems, the eye mark, cityscape, stat icons, and Radiance and Reaver fonts come from the [Deadlock API asset catalog](https://api.deadlock-api.com/v1/assets/heroes). Deadlock and its artwork belong to Valve. Fonts belong to their respective owners. This is an unofficial fan project. Review redistribution rights before publishing a build.
+
+Cargo publication is disabled. Local packages include downloaded artwork and fonts; do not distribute them without permission.
 
 The build embeds the downloaded assets. To refresh them, run `.venv/bin/python scripts/assets.py` and rebuild.

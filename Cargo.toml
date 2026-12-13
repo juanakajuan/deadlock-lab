@@ -1,7 +1,10 @@
 [package]
 name = "deadlock-lab"
 version = "0.1.0"
+description = "Desktop tracker for finished Deadlock matches"
 edition = "2024"
+publish = false
+include = ["src/**", "tests/**", "assets/**", "scripts/assets.py", "README.md", "deadlock-lab.desktop", "Cargo.lock"]
 
 [dependencies]
 anyhow = "1"

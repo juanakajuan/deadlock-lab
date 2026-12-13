@@ -48,6 +48,15 @@ pub enum Award {
     KeyPlayer,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Outcome {
+    Win,
+    Loss,
+    Penalized,
+    PartyPenalty,
+    NotScored,
+}
+
 impl Award {
     pub fn label(self) -> &'static str {
         match self {
@@ -59,6 +68,7 @@ impl Award {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Player {
+    pub outcome: Option<Outcome>,
     pub account: u32,
     pub hero: u32,
     pub team: Team,
@@ -69,6 +79,10 @@ pub struct Player {
     pub last_hits: u32,
     pub damage: Option<u32>,
     pub healing: Option<u32>,
+    pub level: Option<u32>,
+    pub denies: Option<u32>,
+    pub damage_taken: Option<u32>,
+    pub boss_damage: Option<u32>,
     pub award: Option<Award>,
 }
 
@@ -84,10 +98,18 @@ pub struct Game {
     pub me: Player,
     pub roster: Option<Vec<Player>>,
     #[serde(default)]
-    pub awards_checked: bool,
+    pub details_checked: bool,
 }
 
 impl Game {
+    pub fn result(&self) -> Outcome {
+        self.me.outcome.unwrap_or(if self.winner == self.me.team {
+            Outcome::Win
+        } else {
+            Outcome::Loss
+        })
+    }
+
     pub fn players(&self) -> &[Player] {
         self.roster.as_deref().unwrap_or_default()
     }

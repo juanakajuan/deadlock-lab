@@ -8,11 +8,32 @@ use serde::{Serialize, de::DeserializeOwned};
 const STEAM_BASE: u64 = 76_561_197_960_265_728;
 
 pub fn account_id(input: &str) -> Option<u32> {
-    let text = input.trim().trim_end_matches('/');
-    let number = text.rsplit('/').next()?.parse::<u64>().ok()?;
-    u32::try_from(number.checked_sub(STEAM_BASE).unwrap_or(number))
-        .ok()
-        .filter(|n| *n != 0)
+    let text = input.trim();
+    let profile = text.contains('/');
+    let digits = if profile {
+        let url = text
+            .strip_prefix("https://")
+            .or_else(|| text.strip_prefix("http://"))
+            .unwrap_or(text);
+        url.strip_prefix("www.")
+            .unwrap_or(url)
+            .strip_prefix("steamcommunity.com/profiles/")?
+            .split(['?', '#'])
+            .next()?
+            .trim_end_matches('/')
+    } else {
+        text
+    };
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let number = digits.parse::<u64>().ok()?;
+    let id = if profile || number >= STEAM_BASE {
+        number.checked_sub(STEAM_BASE)?
+    } else {
+        number
+    };
+    u32::try_from(id).ok().filter(|n| *n != 0)
 }
 
 fn game_dir(home: &Path) -> Option<PathBuf> {
@@ -89,12 +110,21 @@ impl Local {
             .ok()
             .as_deref()
             .and_then(account_id)
-            .or_else(|| self.load::<u32>("account").filter(|n| *n > 0))
+            .or_else(|| {
+                self.load::<u32>("account")
+                    .ok()
+                    .flatten()
+                    .filter(|n| *n > 0)
+            })
             .or(self.detected)
     }
 
-    pub fn load<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        serde_json::from_slice(&fs::read(self.data.join(key)).ok()?).ok()
+    pub fn load<T: DeserializeOwned>(&self, key: &str) -> io::Result<Option<T>> {
+        match fs::read(self.data.join(key)) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn save(&self, key: &str, value: &impl Serialize) -> io::Result<()> {
@@ -190,15 +220,42 @@ mod tests {
     }
 
     #[test]
+    fn missing_and_unreadable_caches_are_distinct() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = Local {
+            data: dir.path().into(),
+            detected: None,
+            log: None,
+        };
+        assert!(
+            local
+                .load::<crate::feed::Library>("1.json")
+                .unwrap()
+                .is_none()
+        );
+        fs::write(dir.path().join("1.json"), b"{").unwrap();
+        assert!(local.load::<crate::feed::Library>("1.json").is_err());
+    }
+
+    #[test]
     fn accepts_account_numbers_and_numeric_steam_profiles() {
         assert_eq!(account_id(" 123 "), Some(123));
         assert_eq!(
             account_id("https://steamcommunity.com/profiles/76561197960265851/"),
             Some(123)
         );
+        assert_eq!(
+            account_id("https://steamcommunity.com/profiles/76561197960265851/?l=english"),
+            Some(123)
+        );
         for invalid in [
             "0",
             "not-an-id",
+            "https://example.com/profiles/123",
+            "https://steamcommunity.com/id/123",
+            "https://steamcommunity.com/profiles/123",
+            "12/34",
+            "+123",
             "4294967296",
             "76561197960265728",
             "76561202255233024",

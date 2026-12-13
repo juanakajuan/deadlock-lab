@@ -35,14 +35,26 @@ impl Library {
             (
                 std::cmp::Reverse(g.id),
                 g.roster.is_none(),
-                !g.awards_checked,
-                g.me.award.is_none(),
-                g.match_mode.is_none(),
+                !g.details_checked,
             )
         });
         self.games.dedup_by(|dup, kept| {
             if dup.id != kept.id {
                 return false;
+            }
+            if kept.roster.is_none() {
+                kept.me.award = kept.me.award.or(dup.me.award);
+            }
+            if kept.me.outcome.is_none() {
+                kept.me.outcome = dup.me.outcome;
+                if let Some(player) = kept
+                    .roster
+                    .iter_mut()
+                    .flatten()
+                    .find(|p| p.account == kept.me.account)
+                {
+                    player.outcome = kept.me.outcome;
+                }
             }
             kept.match_mode = kept.match_mode.or(dup.match_mode);
             true
@@ -53,12 +65,9 @@ impl Library {
     }
 
     fn complete(&self, id: u64) -> bool {
-        self.games.iter().any(|g| {
-            g.id == id
-                && g.roster.as_ref().is_some_and(|players| {
-                    g.awards_checked || players.iter().any(|p| p.award.is_some())
-                })
-        })
+        self.games
+            .iter()
+            .any(|g| g.id == id && g.roster.is_some() && g.details_checked)
     }
 }
 
@@ -76,7 +85,7 @@ pub enum Event {
         hints: Vec<u64>,
     },
     History(anyhow::Result<Vec<Game>>),
-    Details(u64, anyhow::Result<Game>),
+    Details(u64, anyhow::Result<Option<Game>>),
     Awards(Vec<u64>, anyhow::Result<Vec<(u64, Option<Award>)>>),
     Names(anyhow::Result<Vec<Profile>>),
 }
@@ -98,7 +107,7 @@ fn monitor(path: Option<PathBuf>, helper: Option<PathBuf>, out: Sender<Event>) {
         } else {
             SyncSource::History
         };
-        let finished = data.and_then(|mut ids| ids.pop());
+        let finished = data.and_then(|ids| ids.into_iter().max());
         if out
             .send_blocking(Event::Tick {
                 source,
@@ -115,7 +124,7 @@ fn monitor(path: Option<PathBuf>, helper: Option<PathBuf>, out: Sender<Event>) {
 
 struct Pending {
     from_console: bool,
-    since: Instant,
+    since: Option<Instant>,
     next: Instant,
     tried_steam: bool,
 }
@@ -124,7 +133,7 @@ impl Pending {
     fn new(now: Instant, from_console: bool) -> Self {
         Self {
             from_console,
-            since: now,
+            since: None,
             next: now,
             tried_steam: false,
         }
@@ -134,7 +143,7 @@ impl Pending {
         if now < self.next {
             return None;
         }
-        let age = now.duration_since(self.since).as_secs();
+        let age = now.duration_since(*self.since.get_or_insert(now)).as_secs();
         // Deadlock API limits Steam fallback to 3 requests per hour per IP.
         let steam = self.from_console && !self.tried_steam && age >= STEAM_DELAY;
         self.tried_steam |= steam;
@@ -170,6 +179,7 @@ pub struct Feed {
     pub refreshing: bool,
     pub offline: bool,
     pub save_error: bool,
+    pub cache_unreadable: bool,
     pub loading: HashSet<u64>,
     pending: BTreeMap<u64, Pending>,
     next_history: Instant,
@@ -189,7 +199,9 @@ impl Feed {
         let out = tx.clone();
         let helper = local.ingest_path(account);
         thread::spawn(move || monitor(path, helper, out));
-        let book: Library = local.load(&format!("{account}.json")).unwrap_or_default();
+        let cached = local.load::<Library>(&format!("{account}.json"));
+        let cache_unreadable = cached.is_err();
+        let book = cached.ok().flatten().unwrap_or_default();
         let mut feed = Self {
             account,
             selected: book.games.first().map(|g| g.id),
@@ -199,6 +211,7 @@ impl Feed {
             refreshing: false,
             offline: false,
             save_error: false,
+            cache_unreadable,
             next_history: Instant::now(),
             loading: HashSet::new(),
             pending: BTreeMap::new(),
@@ -259,7 +272,7 @@ impl Feed {
             .games
             .iter()
             .filter(|g| {
-                !g.awards_checked && g.me.award.is_none() && !self.awards_seen.contains(&g.id)
+                !g.details_checked && g.me.award.is_none() && !self.awards_seen.contains(&g.id)
             })
             .map(|g| g.id)
             .collect();
@@ -317,7 +330,8 @@ impl Feed {
         }
         self.pending.retain(|_, wait| {
             let timeout = if wait.from_console { 3600 } else { 60 };
-            now.duration_since(wait.since).as_secs() < timeout
+            wait.since
+                .is_none_or(|since| now.duration_since(since).as_secs() < timeout)
         });
         if self.loading.len() < MAX_LOOKUPS
             && let Some((id, steam)) = next_lookup(&mut self.pending, &self.loading, now)
@@ -365,12 +379,15 @@ impl Feed {
             }
             Event::Details(id, result) => {
                 self.loading.remove(&id);
-                if let Ok(game) = result {
+                if let Ok(Some(game)) = result {
                     self.failed.remove(&id);
                     let ids = game.players().iter().map(|p| p.account).collect::<Vec<_>>();
                     self.send(move || Event::Names(api::profiles(&ids)));
                     self.book.merge([game]);
                 } else {
+                    if matches!(result, Ok(None)) {
+                        self.pending.remove(&id);
+                    }
                     self.failed.insert(id);
                 }
             }
@@ -384,6 +401,7 @@ impl Feed {
                 for (id, award) in rows {
                     if award.is_some()
                         && let Some(game) = self.book.games.iter_mut().find(|g| g.id == id)
+                        && !game.details_checked
                         && game.me.award != award
                     {
                         game.me.award = award;
@@ -416,9 +434,11 @@ impl Feed {
         {
             self.details(id, false);
         }
-        self.save_error = local
-            .save(&format!("{}.json", self.account), &self.book)
-            .is_err();
+        if !self.cache_unreadable {
+            self.save_error = local
+                .save(&format!("{}.json", self.account), &self.book)
+                .is_err();
+        }
         true
     }
 }
@@ -458,6 +478,7 @@ mod tests {
         let mut book = Library::default();
         book.merge([cached_roster()]);
         let mut fresh = cached_roster();
+        fresh.details_checked = true;
         fresh.me.award = Some(Award::Mvp);
         fresh.roster = Some(vec![fresh.me.clone()]);
         book.merge([fresh]);
@@ -470,11 +491,22 @@ mod tests {
     }
 
     #[test]
+    fn previous_cache_keeps_roster_visible_until_new_stats_arrive() {
+        let mut game = serde_json::to_value(cached_roster()).unwrap();
+        game["awards_checked"] = json!(true);
+        game["roster"][0]["award"] = json!("Mvp");
+        let mut book = Library::default();
+        book.merge([serde_json::from_value(game).unwrap()]);
+        assert_eq!(book.games[0].players()[0].award, Some(Award::Mvp));
+        assert!(!book.complete(2));
+    }
+
+    #[test]
     fn checked_roster_without_awards_stays_complete_after_reload() {
         let mut book = Library::default();
         book.merge([cached_roster()]);
         book.merge([Game {
-            awards_checked: true,
+            details_checked: true,
             ..cached_roster()
         }]);
         let saved = serde_json::to_vec(&book).unwrap();
@@ -490,11 +522,13 @@ mod tests {
             ..cached_roster()
         };
         with_award.me.award = Some(Award::Mvp);
+        with_award.me.kills = 1;
         book.merge([with_award]);
         book.merge([Game {
             roster: None,
             ..cached_roster()
         }]);
+        assert_eq!(book.games[0].me.kills, 8);
         assert_eq!(book.games[0].me.award, Some(Award::Mvp));
         assert!(book.games[0].roster.is_none());
     }
@@ -530,6 +564,11 @@ mod tests {
             last_hits: 5,
             damage: Some(35000),
             healing: None,
+            level: None,
+            denies: None,
+            damage_taken: None,
+            boss_damage: None,
+            outcome: None,
             award: None,
         };
         let summary = Game {
@@ -541,7 +580,7 @@ mod tests {
             match_mode: None,
             me: me.clone(),
             roster: None,
-            awards_checked: false,
+            details_checked: false,
         };
         let mut book = Library::default();
         book.merge([Game {
@@ -571,6 +610,11 @@ mod tests {
             last_hits: 5,
             damage: Some(35000),
             healing: None,
+            level: None,
+            denies: None,
+            damage_taken: None,
+            boss_damage: None,
+            outcome: None,
             award: None,
         };
         let base = |id, start, match_mode, with_roster: bool| Game {
@@ -582,7 +626,7 @@ mod tests {
             match_mode,
             me: me.clone(),
             roster: with_roster.then(|| vec![me.clone()]),
-            awards_checked: false,
+            details_checked: false,
         };
 
         let mut book = Library::default();
@@ -640,6 +684,15 @@ mod tests {
         );
         assert!(lookups.contains(&(1, true)));
         assert!(!lookups.iter().any(|(id, steam)| *id != 1 && *steam));
+    }
+
+    #[test]
+    fn queued_hint_gets_a_full_retry_window_after_waiting_for_capacity() {
+        let start = Instant::now();
+        let mut pending = Pending::new(start, false);
+        let first = start + SECOND * 65;
+        assert_eq!(pending.request(first), Some(false));
+        assert_eq!(pending.request(first + SECOND * 4), Some(false));
     }
 
     #[test]

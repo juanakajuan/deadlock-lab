@@ -17,8 +17,8 @@ impl Filter {
     fn includes(self, g: &Game) -> bool {
         match self {
             Self::All => true,
-            Self::Wins => g.won(),
-            Self::Losses => !g.won(),
+            Self::Wins => g.result() == Outcome::Win,
+            Self::Losses => g.result() == Outcome::Loss,
         }
     }
 }
@@ -60,7 +60,7 @@ fn form(games: &[&Game]) -> Div {
     if n == 0 {
         return column();
     }
-    let wins = games.iter().filter(|g| g.won()).count();
+    let wins = games.iter().filter(|g| g.result() == Outcome::Win).count();
     let rate = 100. * wins as f32 / n as f32;
     column()
         .gap(px(8.))
@@ -83,7 +83,7 @@ fn form(games: &[&Game]) -> Div {
         })))
 }
 
-fn segments() -> Div {
+pub(super) fn segments() -> Div {
     row()
         .bg(rgb(BG))
         .border_1()
@@ -93,7 +93,7 @@ fn segments() -> Div {
         .gap(px(2.))
 }
 
-fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
+pub(super) fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
     let title = title.into();
     row()
         .id(title.clone())
@@ -109,6 +109,19 @@ fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
 }
 
 impl Tracker {
+    pub(super) fn align_selection(&mut self) {
+        let Some(feed) = &mut self.feed else { return };
+        let visible = visible_indices(&feed.book.games, self.filter, self.mode_filter);
+        if let Some(&first) = visible.first()
+            && !visible
+                .iter()
+                .any(|&i| Some(feed.book.games[i].id) == feed.selected)
+        {
+            feed.select(feed.book.games[first].id);
+            self.reset_details();
+        }
+    }
+
     pub(super) fn scroll_history_to_top(&mut self) {
         self.history_glide = None;
         self.history_scroll
@@ -134,6 +147,7 @@ impl Tracker {
                     .px(px(if filter == Filter::All { 9. } else { 8. }))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.filter = filter;
+                        v.align_selection();
                         v.scroll_history_to_top();
                         cx.notify();
                     }))
@@ -152,6 +166,7 @@ impl Tracker {
                     .when(!wraps, |s| s.flex_grow())
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.mode_filter = mode;
+                        v.align_selection();
                         v.scroll_history_to_top();
                         cx.notify();
                     }))
@@ -159,6 +174,8 @@ impl Tracker {
         let mode_games: Vec<&Game> = games
             .iter()
             .filter(|g| self.mode_filter.is_none_or(|m| g.game_mode() == m))
+            .filter(|g| matches!(g.result(), Outcome::Win | Outcome::Loss))
+            .take(20)
             .collect();
         let indices = visible_indices(games, self.filter, self.mode_filter);
         let empty = indices.is_empty() && !games.is_empty();
@@ -236,9 +253,7 @@ impl Tracker {
                             .child(filter),
                     )
                     .child(modes)
-                    .when(!mode_games.is_empty(), |c| {
-                        c.child(form(&mode_games[..mode_games.len().min(20)]))
-                    }),
+                    .when(!mode_games.is_empty(), |c| c.child(form(&mode_games))),
             )
             .child(content)
     }
@@ -288,31 +303,16 @@ impl Tracker {
                 r.hover(|s| s.bg(rgb(SURFACE_HOVER)).border_color(rgb(BORDER_STRONG)))
             })
             .child(
-                div()
-                    .relative()
+                portrait(game.me.hero, false)
                     .w(px(if compact { 56. } else { 62. }))
                     .h_full()
-                    .flex_none()
-                    .overflow_hidden()
-                    .bg(rgb(if game.won() { WIN_BG } else { LOSS_BG }))
-                    .child(
-                        portrait(game.me.hero, false)
-                            .absolute()
-                            .left(px(3.))
-                            .top(px(0.))
-                            .w(px(if compact { 53. } else { 59. }))
-                            .h_full()
-                            .object_fit(ObjectFit::Cover),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .h_full()
-                            .w(px(3.))
-                            .bg(rgb(game.tint())),
-                    ),
+                    .rounded_l(px(RADIUS_MD - 1.))
+                    .object_fit(ObjectFit::Contain)
+                    .bg(rgb(match game.result() {
+                        Outcome::Win => WIN_BG,
+                        Outcome::Loss => LOSS_BG,
+                        _ => SURFACE,
+                    })),
             )
             .child(
                 column()
@@ -384,6 +384,7 @@ mod tests {
             winner,
             me: Player {
                 account: 1,
+                outcome: None,
                 hero: 1,
                 team: Team::Amber,
                 kills: 0,
@@ -393,11 +394,24 @@ mod tests {
                 last_hits: 0,
                 damage: None,
                 healing: None,
+                level: None,
+                denies: None,
+                damage_taken: None,
+                boss_damage: None,
                 award: None,
             },
             roster: None,
-            awards_checked: false,
+            details_checked: false,
         }
+    }
+
+    #[test]
+    fn unscored_players_count_as_neither_wins_nor_losses() {
+        let mut unscored = game(1, None, Team::Amber);
+        unscored.me.outcome = Some(crate::model::Outcome::NotScored);
+        let games = [unscored];
+        assert!(visible_indices(&games, Filter::Wins, None).is_empty());
+        assert!(visible_indices(&games, Filter::Losses, None).is_empty());
     }
 
     #[test]

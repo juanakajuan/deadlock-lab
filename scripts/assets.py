@@ -3,13 +3,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 import json
 from math import cos, sin, pi
 from PIL import Image, ImageOps, ImageDraw
 
-ROOT = Path("assets")
-ROOT.mkdir(exist_ok=True)
+ASSETS = Path("assets")
 API = "https://api.deadlock-api.com/v1/assets/"
 CDN = "https://assets-bucket.deadlock-api.com/assets-api-res/images/"
 
@@ -54,7 +54,7 @@ def hero(data):
     small.save(ROOT / f'{data["id"]}-small.webp', quality=95)
 
 
-if __name__ == "__main__":
+def download():
     roster = [h for h in json.loads(fetch(API + "heroes")) if h["player_selectable"] or not h["in_development"]]
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(hero, roster))
@@ -79,3 +79,12 @@ if __name__ == "__main__":
         url = f"https://assets-bucket.deadlock-api.com/assets-api-res/icons/post_game/attributes/icon_{attr}.svg"
         (ROOT / f"{attr}.svg").write_bytes(fetch(url))
     backdrop()
+
+
+if __name__ == "__main__":
+    ASSETS.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=ASSETS) as staging:
+        ROOT = Path(staging)
+        download()
+        for path in ROOT.iterdir():
+            path.replace(ASSETS / path.name)

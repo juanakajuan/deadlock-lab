@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::model::{Award, Game, Player, Profile, Team};
+use crate::model::{Award, Game, Outcome, Player, Profile, Team};
 
 fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
     Ok(ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
@@ -50,7 +50,7 @@ impl Header {
             mode: self.game_mode,
             match_mode: self.match_mode,
             me,
-            awards_checked: roster.is_some(),
+            details_checked: roster.is_some(),
             roster,
         }
     }
@@ -60,6 +60,8 @@ impl Header {
 struct Stats {
     player_damage: Option<u32>,
     player_healing: Option<u32>,
+    player_damage_taken: Option<u32>,
+    boss_damage: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +78,10 @@ struct Line {
     assists: u32,
     net_worth: u32,
     last_hits: u32,
+    #[serde(alias = "hero_level")]
+    level: Option<u32>,
+    denies: Option<u32>,
+    player_match_outcome: Option<i32>,
     stats: Option<Vec<Stats>>,
     mvp_rank: Option<u32>,
 }
@@ -92,6 +98,14 @@ impl Line {
     fn player(self) -> Player {
         let last = self.stats.as_deref().and_then(|stats| stats.last());
         Player {
+            outcome: match self.player_match_outcome {
+                Some(1) => Some(Outcome::Win),
+                Some(2) => Some(Outcome::Loss),
+                Some(3) => Some(Outcome::Penalized),
+                Some(4) => Some(Outcome::PartyPenalty),
+                Some(5) => Some(Outcome::NotScored),
+                _ => None,
+            },
             account: self.account_id,
             hero: self.hero_id,
             team: self.team,
@@ -100,6 +114,10 @@ impl Line {
             assists: self.assists,
             souls: self.net_worth,
             last_hits: self.last_hits,
+            level: self.level,
+            denies: self.denies,
+            damage_taken: last.and_then(|s| s.player_damage_taken),
+            boss_damage: last.and_then(|s| s.boss_damage),
             damage: last.and_then(|s| s.player_damage),
             healing: last.and_then(|s| s.player_healing),
             award: award(self.mvp_rank),
@@ -115,17 +133,21 @@ struct HistoryEntry {
     line: Line,
 }
 
-fn history_games(rows: Vec<Value>, account: u32) -> Vec<Game> {
-    rows.into_iter()
+fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
+    let empty = rows.is_empty();
+    let games: Vec<_> = rows
+        .into_iter()
         .filter_map(|row| serde_json::from_value::<HistoryEntry>(row).ok())
         .filter(|row| row.line.account_id == account)
         .map(|row| row.header.game(row.line.player(), None))
-        .collect()
+        .collect();
+    ensure!(empty || !games.is_empty(), "no usable match history rows");
+    Ok(games)
 }
 
 pub fn history(account: u32) -> Result<Vec<Game>> {
     let rows = get(&format!("players/{account}/match-history"))?;
-    Ok(history_games(rows, account))
+    history_games(rows, account)
 }
 
 #[derive(Deserialize)]
@@ -141,25 +163,25 @@ struct MatchInfo {
 }
 
 impl MatchInfo {
-    fn scoreboard(self, id: u64, account: u32) -> Result<Game> {
+    fn scoreboard(self, id: u64, account: u32) -> Result<Option<Game>> {
         ensure!(
             self.header.match_id == id,
             "metadata is for a different match"
         );
         let roster: Vec<_> = self.players.into_iter().map(Line::player).collect();
-        let me = roster
-            .iter()
-            .find(|p| p.account == account)
-            .context("tracked player not in match")?;
         ensure!(
-            roster.iter().any(|p| p.team != me.team),
+            roster.iter().any(|p| p.team == Team::Amber)
+                && roster.iter().any(|p| p.team == Team::Sapphire),
             "missing opposing team"
         );
-        Ok(self.header.game(me.clone(), Some(roster)))
+        let Some(me) = roster.iter().find(|p| p.account == account) else {
+            return Ok(None);
+        };
+        Ok(Some(self.header.game(me.clone(), Some(roster))))
     }
 }
 
-pub fn scoreboard(id: u64, account: u32, steam: bool) -> Result<Game> {
+pub fn scoreboard(id: u64, account: u32, steam: bool) -> Result<Option<Game>> {
     let metadata: Metadata = get(&format!("matches/{id}/metadata?disable_steam={}", !steam))?;
     metadata.match_info.scoreboard(id, account)
 }
@@ -236,7 +258,9 @@ mod tests {
         });
         let mut bad = row.clone();
         bad["player_kills"] = json!(4294967296_u64);
-        let games = history_games(vec![bad, row], 5);
+        assert!(history_games(vec![bad.clone()], 5).is_err());
+        assert!(history_games(vec![], 5).unwrap().is_empty());
+        let games = history_games(vec![bad, row], 5).unwrap();
         assert_eq!(games.len(), 1);
         let game = &games[0];
         assert_eq!(
@@ -245,7 +269,7 @@ mod tests {
         );
         assert_eq!((game.me.damage, game.me.healing), (None, None));
         assert!(game.roster.is_none());
-        assert!(!game.awards_checked);
+        assert!(!game.details_checked);
     }
 
     #[test]
@@ -283,7 +307,7 @@ mod tests {
             "player_team": 0, "player_kills": 2, "player_deaths": 1, "player_assists": 3,
             "net_worth": 1000, "last_hits": 12
         });
-        let games = history_games(vec![ranked_row, legacy_row], 5);
+        let games = history_games(vec![ranked_row, legacy_row], 5).unwrap();
         assert_eq!(games.len(), 2);
         assert_eq!(games[0].match_mode, Some(4));
         assert_eq!(games[0].game_mode(), crate::model::GameMode::Ranked);
@@ -307,6 +331,7 @@ mod tests {
                 .unwrap()
                 .scoreboard(42, 5)
                 .unwrap()
+                .unwrap()
         };
         let ranked = metadata(Some(4));
         assert_eq!(ranked.match_mode, Some(4));
@@ -327,18 +352,27 @@ mod tests {
                      "assists": 4, "net_worth": 2000, "last_hits": 15, "stats": null},
                     {"account_id": 5, "team": 1, "hero_id": 2, "kills": 3, "deaths": 2,
                      "assists": 1, "net_worth": 1000, "last_hits": 12,
-                     "stats": [{"player_damage": 8}, {"player_damage": 30, "player_healing": 0}]}
+                     "level": 23, "denies": 0, "player_match_outcome": 5,
+                     "stats": [{"player_damage": 8}, {"player_damage": 30, "player_healing": 0,
+                       "player_damage_taken": 27, "boss_damage": 900}]}
                 ]
             }))
             .unwrap()
         };
         assert!(info().scoreboard(43, 5).is_err());
-        assert!(info().scoreboard(42, 6).is_err());
-        let game = info().scoreboard(42, 5).unwrap();
+        assert!(info().scoreboard(42, 6).unwrap().is_none());
+        let game = info().scoreboard(42, 5).unwrap().unwrap();
+        assert_eq!(game.result(), Outcome::NotScored);
         assert_eq!(game.players().len(), 2);
-        assert!(game.awards_checked);
+        assert!(game.details_checked);
         assert_eq!(game.me, game.players()[1]);
         assert_eq!((game.me.damage, game.me.healing), (Some(30), Some(0)));
+        assert_eq!((game.me.level, game.me.denies), (Some(23), Some(0)));
+        assert_eq!(
+            (game.me.damage_taken, game.me.boss_damage),
+            (Some(27), Some(900))
+        );
+        assert_eq!(game.players()[0].damage_taken, None);
         assert_eq!(game.players()[0].damage, None);
     }
 

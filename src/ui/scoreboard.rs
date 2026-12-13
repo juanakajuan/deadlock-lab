@@ -10,15 +10,28 @@ enum Stat {
     Souls,
     Damage,
     Healing,
+    Level,
+    LastHits,
+    Denies,
+    DamageTaken,
+    BossDamage,
 }
 
-const COLUMNS: [(Stat, &str); 6] = [
+const COMBAT: [(Stat, &str); 6] = [
     (Stat::Kills, "K"),
     (Stat::Deaths, "D"),
     (Stat::Assists, "A"),
     (Stat::Souls, "Souls"),
     (Stat::Damage, "Damage"),
     (Stat::Healing, "Healing"),
+];
+
+const MORE: [(Stat, &str); 5] = [
+    (Stat::Level, "Level"),
+    (Stat::LastHits, "Last hits"),
+    (Stat::Denies, "Denies"),
+    (Stat::DamageTaken, "Taken"),
+    (Stat::BossDamage, "Boss dmg"),
 ];
 
 const fn hero_col(compact: bool) -> f32 {
@@ -34,6 +47,11 @@ impl Stat {
             Self::Souls => Some(p.souls),
             Self::Damage => p.damage,
             Self::Healing => p.healing,
+            Self::Level => p.level,
+            Self::LastHits => Some(p.last_hits),
+            Self::Denies => p.denies,
+            Self::DamageTaken => p.damage_taken,
+            Self::BossDamage => p.boss_damage,
         }
     }
 
@@ -44,6 +62,27 @@ impl Stat {
                     34.
                 } else {
                     44.
+                }
+            }
+            Self::Level => {
+                if compact {
+                    54.
+                } else {
+                    78.
+                }
+            }
+            Self::LastHits | Self::BossDamage => {
+                if compact {
+                    82.
+                } else {
+                    108.
+                }
+            }
+            Self::Denies | Self::DamageTaken => {
+                if compact {
+                    69.
+                } else {
+                    90.
                 }
             }
             Self::Souls => {
@@ -87,6 +126,14 @@ impl Default for Sort {
 }
 
 impl Sort {
+    fn columns(&self) -> &'static [(Stat, &'static str)] {
+        if MORE.iter().any(|(stat, _)| self.stat == *stat) {
+            &MORE
+        } else {
+            &COMBAT
+        }
+    }
+
     fn toggle(&mut self, stat: Stat) {
         self.descending = self.stat != stat || !self.descending;
         self.stat = stat;
@@ -307,8 +354,22 @@ impl Tracker {
 
     fn team_header(&self, team: Team, winner: bool, compact: bool, cx: &mut Context<Self>) -> Div {
         let (badge, name, color, bg) = match team {
-            Team::Amber => ("amber.png", "Amber Hand", AMBER, AMBER_BG),
-            Team::Sapphire => ("sapphire.png", "Sapphire Flame", SAPPHIRE, SAPPHIRE_BG),
+            Team::Amber => (
+                "amber.png",
+                if compact { "Amber" } else { "Amber Hand" },
+                AMBER,
+                AMBER_BG,
+            ),
+            Team::Sapphire => (
+                "sapphire.png",
+                if compact {
+                    "Sapphire"
+                } else {
+                    "Sapphire Flame"
+                },
+                SAPPHIRE,
+                SAPPHIRE_BG,
+            ),
         };
         row()
             .w_full()
@@ -322,7 +383,7 @@ impl Tracker {
                     .min_w_0()
                     .gap(px(10.))
                     .child(artwork(badge).size(px(23.)).object_fit(ObjectFit::Contain))
-                    .child(heading(name, 17.).text_color(rgb(color)))
+                    .child(heading(name, if compact { 15. } else { 17. }).text_color(rgb(color)))
                     .when(winner, |r| r.child(icon("crown.svg", 18., GOLD))),
             )
             .child(
@@ -331,7 +392,7 @@ impl Tracker {
                     .w(px(hero_col(compact)))
                     .flex_none(),
             )
-            .children(COLUMNS.map(|(stat, name)| {
+            .children(self.sort.columns().iter().map(|&(stat, name)| {
                 let active = stat == self.sort.stat;
                 let color = if active { TEXT } else { TEXT_SECONDARY };
                 stat.cell(compact).child(
@@ -448,7 +509,7 @@ impl Tracker {
                         .pr(px(6.))
                         .flex_none(),
                 )
-                .children(COLUMNS.map(|(stat, _)| {
+                .children(self.sort.columns().iter().map(|&(stat, _)| {
                     let value = stat.value(p);
                     let color = if value.is_none() {
                         MUTED
@@ -496,7 +557,7 @@ impl Tracker {
             .overflow_hidden()
             .border_1()
             .border_color(rgb(BORDER))
-            .child(self.team_header(team, team == game.winner, compact, cx))
+            .child(self.team_header(team, team == game.winner && game.duration > 0, compact, cx))
             .children(rows)
     }
 
@@ -606,7 +667,27 @@ impl Tracker {
                 .justify_between()
                 .h(px(60.))
                 .flex_none()
-                .child(heading("Scoreboard", 22.))
+                .child(
+                    row().gap(px(14.)).child(heading("Scoreboard", 22.)).child(
+                        history::segments().children(
+                            [
+                                ("Combat", COMBAT.as_slice()),
+                                ("More stats", MORE.as_slice()),
+                            ]
+                            .map(|(label, columns)| {
+                                let active = self.sort.columns() == columns;
+                                history::segment(label, active)
+                                    .px(px(10.))
+                                    .on_click(cx.listener(move |v, _, _, cx| {
+                                        if !active {
+                                            v.sort.toggle(columns[0].0);
+                                            cx.notify();
+                                        }
+                                    }))
+                            }),
+                        ),
+                    ),
+                )
                 .child(
                     row()
                         .gap(px(10.))
@@ -662,6 +743,42 @@ mod tests {
     }
 
     #[test]
+    fn more_stats_keep_missing_values_last_in_both_directions() {
+        let player = |account, damage| {
+            serde_json::from_value(serde_json::json!({
+                "account": account, "hero": 1, "team": "Amber", "kills": 0, "deaths": 0,
+                "assists": 0, "souls": 0, "last_hits": 0, "boss_damage": damage
+            }))
+            .unwrap()
+        };
+        let game = Game {
+            id: 1,
+            start: 0,
+            duration: 60,
+            winner: Team::Amber,
+            mode: 1,
+            match_mode: None,
+            me: player(1, None),
+            roster: Some(vec![
+                player(1, None),
+                player(2, Some(0)),
+                player(3, Some(500)),
+            ]),
+            details_checked: true,
+        };
+        let mut sort = Sort::default();
+        for expected in [[3, 2, 1], [2, 3, 1]] {
+            sort.toggle(Stat::BossDamage);
+            let order: Vec<_> = sort
+                .team(&game, Team::Amber)
+                .iter()
+                .map(|p| p.account)
+                .collect();
+            assert_eq!(order, expected);
+        }
+    }
+
+    #[test]
     fn reversing_kills_keeps_awards_with_accounts() {
         let me: Player = serde_json::from_value(serde_json::json!({
             "account": 1, "hero": 6, "team": "Amber", "kills": 8, "deaths": 1,
@@ -683,7 +800,7 @@ mod tests {
             mode: 1,
             match_mode: None,
             roster: Some(vec![mvp, me.clone()]),
-            awards_checked: true,
+            details_checked: true,
             me,
         };
         let rows = |sort: &Sort| {
