@@ -489,7 +489,19 @@ impl Tracker {
                     .unwrap_or('?')
                     .to_uppercase()
                     .to_string();
-                bar.child(
+                bar.when_some(feed.new_match, |bar, id| {
+                    bar.child(
+                        button("new-match", ButtonKind::Primary)
+                            .flex_none()
+                            .child(text(format!("Open new match #{id}"), 14., GOLD))
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.reset_account();
+                                v.feed.as_mut().unwrap().select(id);
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(
                     row()
                         .min_w_0()
                         .gap(px(8.))

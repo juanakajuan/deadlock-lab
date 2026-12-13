@@ -175,6 +175,7 @@ pub struct Feed {
     pub account: u32,
     pub book: Library,
     pub selected: Option<u64>,
+    pub new_match: Option<u64>,
     pub source: SyncSource,
     pub refreshing: bool,
     pub offline: bool,
@@ -202,25 +203,31 @@ impl Feed {
         let cached = local.load::<Library>(&format!("{account}.json"));
         let cache_unreadable = cached.is_err();
         let book = cached.ok().flatten().unwrap_or_default();
-        let mut feed = Self {
+        let mut feed = Self::from_cache(account, book, tx);
+        feed.cache_unreadable = cache_unreadable;
+        feed.refresh();
+        (feed, rx)
+    }
+
+    fn from_cache(account: u32, book: Library, tx: Sender<Event>) -> Self {
+        Self {
             account,
             selected: book.games.first().map(|g| g.id),
+            new_match: None,
             book,
             tx,
             source: SyncSource::History,
             refreshing: false,
             offline: false,
             save_error: false,
-            cache_unreadable,
+            cache_unreadable: false,
             next_history: Instant::now(),
             loading: HashSet::new(),
             pending: BTreeMap::new(),
             failed: HashSet::new(),
             awards_loading: false,
             awards_seen: HashSet::new(),
-        };
-        feed.refresh();
-        (feed, rx)
+        }
     }
 
     pub fn game(&self) -> Option<&Game> {
@@ -234,7 +241,20 @@ impl Feed {
             .find_map(|(&id, wait)| wait.from_console.then_some(id))
     }
 
+    fn reconcile_selection(&mut self, previous: Option<u64>) {
+        let latest = self.book.games.first().map(|g| g.id);
+        if self.game().is_none() {
+            self.selected = latest;
+            self.new_match = None;
+        } else if latest != previous {
+            self.new_match = latest.filter(|id| Some(*id) != self.selected);
+        }
+    }
+
     pub fn select(&mut self, id: u64) {
+        if self.new_match == Some(id) {
+            self.new_match = None;
+        }
         self.selected = Some(id);
         self.details(id, false);
     }
@@ -422,10 +442,8 @@ impl Feed {
                     .extend(profiles.into_iter().map(|p| (p.account, p.name)));
             }
         }
+        self.reconcile_selection(previous);
         let latest = self.book.games.first().map(|g| g.id);
-        if self.game().is_none() || previous != latest {
-            self.selected = latest;
-        }
         self.pending
             .retain(|&id, _| Some(id) >= latest && !self.book.complete(id));
         if let Some(id) = self.selected
@@ -459,6 +477,33 @@ mod tests {
             "me": me, "roster": [me]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn new_matches_wait_for_the_reader_and_only_the_latest_needs_acknowledgement() {
+        let (tx, _) = async_channel::unbounded();
+        let mut feed = Feed::from_cache(1, Library::default(), tx);
+        let mut game = cached_roster();
+        game.details_checked = true;
+        feed.book.merge([game.clone()]);
+        feed.reconcile_selection(None);
+        assert_eq!((feed.selected, feed.new_match), (Some(2), None));
+        for id in [3, 4] {
+            game.id = id;
+            game.start += 300;
+            feed.book.merge([game.clone()]);
+            feed.reconcile_selection(Some(id - 1));
+            assert_eq!((feed.selected, feed.new_match), (Some(2), Some(id)));
+        }
+        feed.select(3);
+        assert_eq!(feed.new_match, Some(4));
+        feed.select(4);
+        feed.reconcile_selection(Some(4));
+        assert_eq!((feed.selected, feed.new_match), (Some(4), None));
+        feed.select(2);
+        feed.book.games.pop();
+        feed.reconcile_selection(Some(4));
+        assert_eq!((feed.selected, feed.new_match), (Some(4), None));
     }
 
     #[test]
