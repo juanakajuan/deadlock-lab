@@ -26,7 +26,7 @@ pub(super) struct Position {
 }
 
 enum Dialog {
-    Edit(Game, Draft),
+    Edit(Box<Game>, Draft),
     Remove(u64),
 }
 
@@ -150,19 +150,23 @@ impl Saved {
                 g.id == game.id
                     && g.me.account == game.me.account
                     && g.roster.is_some()
-                    && (game.roster.is_none() || (game.timeline.is_none() && g.timeline.is_some()))
+                    && (game.roster.is_none()
+                        || (game.timeline.is_none() && g.timeline.is_some())
+                        || (game.me.items.is_none() && g.me.items.is_some()))
             })
         };
         if let Some(Dialog::Edit(game, _)) = &mut self.dialog
             && let Some(full) = roster(game)
         {
-            *game = full.clone();
+            game.as_mut().clone_from(full);
         }
         let upgrades: Vec<_> = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.game.timeline.is_none() || b.game.roster.is_none())
+            .filter(|(_, b)| {
+                b.game.timeline.is_none() || b.game.roster.is_none() || b.game.me.items.is_none()
+            })
             .filter_map(|(i, b)| roster(&b.game).map(|game| (i, game)))
             .collect();
         if !upgrades.is_empty() {
@@ -241,7 +245,7 @@ impl Saved {
         if let Some(entry) = self.find(game.id) {
             draft.insert(&entry.note);
         }
-        self.dialog = Some(Dialog::Edit(game, draft));
+        self.dialog = Some(Dialog::Edit(Box::new(game), draft));
     }
 
     fn key(&mut self, local: &Local, key: &Keystroke) {
@@ -262,7 +266,7 @@ impl Saved {
         };
         let saved = match &dialog {
             Dialog::Edit(game, draft) => {
-                self.save(local, game.clone(), draft.text.iter().collect())
+                self.save(local, game.as_ref().clone(), draft.text.iter().collect())
             }
             Dialog::Remove(id) => {
                 let selected = self.entries.get(self.selected).map(|b| b.game.id);
@@ -726,6 +730,23 @@ mod tests {
             let mut full = game(7, 1);
             assert!(saved.save(local, full.clone(), "Review".into()));
             full.timeline = Some(vec![]);
+            saved.complete(local, &[full.clone()]);
+            let reloaded = Saved::load(local, 7);
+            let entry = reloaded.find(1).unwrap();
+            assert_eq!(entry.game, full);
+            assert_eq!(entry.note, "Review");
+        });
+    }
+
+    #[test]
+    fn a_saved_scoreboard_with_a_timeline_receives_item_data() {
+        with_local(|local| {
+            let mut saved = Saved::load(local, 7);
+            let mut full = game(7, 1);
+            full.timeline = Some(vec![]);
+            assert!(saved.save(local, full.clone(), "Review".into()));
+            full.me.items = Some(vec![968099481]);
+            full.roster = Some(vec![full.me.clone()]);
             saved.complete(local, &[full.clone()]);
             let reloaded = Saved::load(local, 7);
             let entry = reloaded.find(1).unwrap();

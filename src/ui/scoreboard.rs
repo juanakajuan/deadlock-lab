@@ -17,25 +17,67 @@ enum Stat {
     BossDamage,
 }
 
-const COMBAT: [(Stat, &str); 6] = [
+const COMBAT: [(Stat, &str); 7] = [
+    (Stat::Souls, "Souls"),
     (Stat::Kills, "K"),
     (Stat::Deaths, "D"),
     (Stat::Assists, "A"),
-    (Stat::Souls, "Souls"),
-    (Stat::Damage, "Damage"),
+    (Stat::Damage, "Dmg"),
+    (Stat::BossDamage, "Obj"),
     (Stat::Healing, "Healing"),
 ];
 
-const MORE: [(Stat, &str); 5] = [
+const MORE: [(Stat, &str); 4] = [
     (Stat::Level, "Level"),
     (Stat::LastHits, "Last hits"),
     (Stat::Denies, "Denies"),
     (Stat::DamageTaken, "Taken"),
-    (Stat::BossDamage, "Obj dmg"),
 ];
 
-const fn hero_col(compact: bool) -> f32 {
-    if compact { 92. } else { 116. }
+#[derive(Clone, Copy)]
+struct BoardLayout {
+    compact: bool,
+    height: f32,
+    items: f32,
+    slots: usize,
+    peak: u32,
+}
+
+impl BoardLayout {
+    fn new(viewport: Size<Pixels>, players: &[Player]) -> Self {
+        let width = f32::from(viewport.width);
+        let compact = width < COMPACT_WIDTH;
+        let items = if compact {
+            132. + (width - f32::from(crate::MIN_SIZE.width)) * 0.35
+        } else {
+            (216. + (width - COMPACT_WIDTH) * 0.4).min(336.)
+        };
+        let inventories = players.iter().filter_map(|p| p.items.as_deref());
+        let slots = inventories
+            .clone()
+            .map(<[u32]>::len)
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        let peak = inventories
+            .flat_map(build::values)
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        Self {
+            slots,
+            peak,
+            compact,
+            height: ((f32::from(viewport.height) - 489.) / 12.)
+                .clamp(36., 54.)
+                .floor(),
+            items: items.floor(),
+        }
+    }
+
+    fn padding(self) -> Rems {
+        dp(if self.compact { 8. } else { 16. })
+    }
 }
 
 impl Stat {
@@ -55,59 +97,35 @@ impl Stat {
         }
     }
 
-    fn cell(self, compact: bool) -> Div {
-        let width = match self {
-            Self::Kills | Self::Deaths | Self::Assists => {
-                if compact {
-                    34.
-                } else {
-                    44.
-                }
-            }
-            Self::Level => {
-                if compact {
-                    54.
-                } else {
-                    78.
-                }
-            }
-            Self::LastHits | Self::BossDamage => {
-                if compact {
-                    82.
-                } else {
-                    108.
-                }
-            }
-            Self::Denies | Self::DamageTaken => {
-                if compact {
-                    69.
-                } else {
-                    90.
-                }
-            }
-            Self::Souls => {
-                if compact {
-                    68.
-                } else {
-                    88.
-                }
-            }
-            Self::Damage => {
-                if compact {
-                    104.
-                } else {
-                    134.
-                }
-            }
-            Self::Healing => {
-                if compact {
-                    68.
-                } else {
-                    84.
-                }
-            }
+    fn leads(self, value: Option<u32>, players: &[Player]) -> bool {
+        matches!(
+            self,
+            Self::Kills
+                | Self::Assists
+                | Self::Souls
+                | Self::Damage
+                | Self::BossDamage
+                | Self::Healing
+        ) && value.is_some_and(|n| n > 0)
+            && value == players.iter().filter_map(|p| self.value(p)).max()
+    }
+
+    fn width(self, compact: bool) -> f32 {
+        let (small, wide) = match self {
+            Self::Kills | Self::Assists => (28., 40.),
+            Self::Deaths => (24., 32.),
+            Self::Level | Self::LastHits | Self::Denies | Self::DamageTaken => (72., 102.),
+            _ => (52., 74.),
         };
-        row().justify_end().flex_none().w(dp(width))
+        if compact { small } else { wide }
+    }
+
+    fn cell(self, compact: bool) -> Div {
+        row()
+            .relative()
+            .justify_center()
+            .flex_none()
+            .w(dp(self.width(compact)))
     }
 }
 
@@ -353,7 +371,15 @@ impl Tracker {
             )
     }
 
-    fn team_header(&self, team: Team, winner: bool, compact: bool, cx: &Context<Self>) -> Div {
+    fn team_header(
+        &self,
+        team: Team,
+        winner: bool,
+        souls: u32,
+        layout: BoardLayout,
+        cx: &Context<Self>,
+    ) -> Div {
+        let compact = layout.compact;
         let (badge, name, color, bg) = match team {
             Team::Amber => (
                 "amber.png",
@@ -377,21 +403,29 @@ impl Tracker {
             .flex_none()
             .h(dp(40.))
             .bg(rgb(bg))
-            .px(dp(if compact { 14. } else { 20. }))
+            .px(layout.padding())
             .child(
                 row()
                     .flex_1()
                     .min_w_0()
-                    .gap(dp(10.))
+                    .gap(dp(8.))
                     .child(artwork(badge).size(dp(23.)).object_fit(ObjectFit::Contain))
-                    .child(heading(name, if compact { 15. } else { 17. }).text_color(rgb(color)))
+                    .child(
+                        column()
+                            .child(
+                                heading(name, if compact { 15. } else { 17. })
+                                    .text_color(rgb(color)),
+                            )
+                            .child(
+                                row()
+                                    .gap(dp(4.))
+                                    .child(icon("souls.svg", 12., SOULS))
+                                    .child(
+                                        text(number(Some(souls)), 12., SOULS).line_height(dp(14.)),
+                                    ),
+                            ),
+                    )
                     .when(winner, |r| r.child(icon("crown.svg", 18., GOLD))),
-            )
-            .child(
-                text("Hero", 13., MUTED)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .w(dp(hero_col(compact)))
-                    .flex_none(),
             )
             .children(self.sort.columns().iter().map(|&(stat, name)| {
                 let active = stat == self.sort.stat;
@@ -400,8 +434,8 @@ impl Tracker {
                     row()
                         .id((name, team as usize))
                         .h(dp(28.))
-                        .px(dp(6.))
-                        .mr(dp(-6.))
+                        .w_full()
+                        .justify_center()
                         .rounded(dp(RADIUS_XS))
                         .cursor_pointer()
                         .gap(dp(3.))
@@ -413,13 +447,31 @@ impl Tracker {
                                 GOLD,
                             ))
                         })
-                        .child(text(name, 14., color).font_weight(FontWeight::SEMIBOLD))
+                        .child(
+                            text(
+                                match stat {
+                                    Stat::Damage if !compact => "Plyr dmg",
+                                    Stat::BossDamage if !compact => "Obj dmg",
+                                    _ => name,
+                                },
+                                if compact { 12. } else { 14. },
+                                color,
+                            )
+                            .font_weight(FontWeight::SEMIBOLD),
+                        )
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.sort.toggle(stat);
                             cx.notify();
                         })),
                 )
             }))
+            .child(
+                text("Items", 13., TEXT_SECONDARY)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .ml(dp(6.))
+                    .w(dp(layout.items))
+                    .flex_none(),
+            )
     }
 
     fn scoreboard(
@@ -427,20 +479,16 @@ impl Tracker {
         feed: &Feed,
         game: &Game,
         team: Team,
-        compact: bool,
-        height: f32,
+        layout: BoardLayout,
         cx: &mut Context<Self>,
     ) -> Div {
+        let BoardLayout {
+            compact, height, ..
+        } = layout;
         let players = self.sort.team(game, team);
-        let max_damage = game
-            .players()
-            .iter()
-            .filter_map(|p| p.damage)
-            .max()
-            .unwrap_or(1)
-            .max(1);
+        let souls = players.iter().map(|p| p.souls).sum();
         let tint = if team == Team::Amber { AMBER } else { SAPPHIRE };
-        let rows = players.into_iter().map(|p| {
+        let rows = players.into_iter().enumerate().map(|(index, p)| {
             let account = p.account;
             let mine = account == feed.account;
             let show_you = mine && self.visits.is_empty();
@@ -451,58 +499,86 @@ impl Tracker {
                 .cloned()
                 .unwrap_or_else(|| format!("#{}", p.account));
             let player = row()
-                .pr(dp(10.))
+                .pr(dp(5.))
                 .flex_1()
                 .min_w_0()
                 .gap(dp(if compact { 6. } else { 10. }))
                 .child(portrait(p.hero, true).size(dp((height - 4.).min(38.))))
                 .child(
-                    ellipsis(name, 15., if mine { GOLD } else { TEXT })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .map(|name| {
-                            if mine || account == 0 {
-                                name.into_any_element()
-                            } else {
-                                name.id(("player", u64::from(account)))
-                                    .cursor_pointer()
-                                    .hover(|s| s.text_color(rgb(GOLD)).underline())
-                                    .on_click(cx.listener(move |v, _, _, cx| v.visit(account, cx)))
-                                    .into_any_element()
-                            }
-                        }),
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            text(
+                                name,
+                                if compact { 14. } else { 15. },
+                                if mine { GOLD } else { TEXT },
+                            )
+                            .min_w_0()
+                            .overflow_hidden()
+                            .h(dp(18.))
+                            .line_height(dp(18.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .map(|name| {
+                                if mine || account == 0 {
+                                    name.into_any_element()
+                                } else {
+                                    name.id(("player", u64::from(account)))
+                                        .cursor_pointer()
+                                        .hover(|s| s.text_color(rgb(GOLD)).underline())
+                                        .on_click(
+                                            cx.listener(move |v, _, _, cx| v.visit(account, cx)),
+                                        )
+                                        .into_any_element()
+                                }
+                            }),
+                        )
+                        .child(
+                            text(hero_name(p.hero), 13., MUTED)
+                                .min_w_0()
+                                .overflow_hidden()
+                                .h(dp(15.))
+                                .line_height(dp(15.)),
+                        ),
                 )
                 .when(show_you || p.award.is_some(), |r| {
-                    let stacked = compact && show_you && p.award == Some(Award::KeyPlayer);
-                    let badges = if stacked {
-                        column().items_start().gap(dp(2.))
-                    } else {
-                        row().gap(dp(5.))
-                    };
-                    let pill = |el: Div| {
-                        if stacked {
-                            el.py(dp(0.5)).line_height(dp(11.))
-                        } else {
-                            el
-                        }
-                    };
                     r.child(
-                        badges
+                        column()
+                            .items_end()
+                            .gap(dp(1.))
                             .flex_none()
                             .when(show_you, |b| {
-                                b.child(pill(styled_badge("YOU", BadgeTone::Identity)))
+                                b.child(styled_badge("YOU", BadgeTone::Identity))
                             })
-                            .when_some(p.award, |b, award| b.child(pill(award_badge(award)))),
+                            .when_some(p.award, |b, award| {
+                                b.child(if compact && award == Award::KeyPlayer {
+                                    styled_badge("KEY", BadgeTone::KeyPlayer)
+                                } else {
+                                    award_badge(award)
+                                })
+                            }),
                     )
                 });
             row()
+                .id((
+                    if team == Team::Amber {
+                        "amber-row"
+                    } else {
+                        "sapphire-row"
+                    },
+                    index,
+                ))
                 .relative()
                 .w_full()
                 .flex_none()
                 .h(dp(height))
                 .border_t_1()
                 .border_color(rgb(BORDER_SUBTLE))
-                .px(dp(if compact { 14. } else { 20. }))
-                .when(!mine, |r| r.hover(|s| s.bg(rgb(SURFACE_HOVER))))
+                .px(layout.padding())
+                .when(!mine, |r| {
+                    r.bg(rgba((tint << 8) | if index % 2 == 0 { 13 } else { 5 }))
+                        .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                })
                 .when(mine, |r| {
                     r.bg(rgb(GOLD_SURFACE))
                         .hover(|s| s.bg(rgb(GOLD_SURFACE_HOVER)))
@@ -517,16 +593,22 @@ impl Tracker {
                         )
                 })
                 .child(player)
-                .child(
-                    ellipsis(hero_name(p.hero), 14., MUTED)
-                        .w(dp(hero_col(compact)))
-                        .pr(dp(6.))
-                        .flex_none(),
-                )
+                .child(build::bars(p, layout.peak))
                 .children(self.sort.columns().iter().map(|&(stat, _)| {
                     let value = stat.value(p);
-                    let color = if value.is_none() {
+                    let leader = stat.leads(value, game.players());
+                    let color = if value.is_none() || stat == Stat::Deaths {
                         MUTED
+                    } else if leader {
+                        match stat {
+                            Stat::Souls => SOULS,
+                            Stat::Healing => WIN,
+                            Stat::Kills => LOSS,
+                            Stat::Assists => SAPPHIRE,
+                            Stat::Damage => AMBER,
+                            Stat::BossDamage => GOLD,
+                            _ => TEXT,
+                        }
                     } else if mine {
                         GOLD
                     } else if stat == Stat::Souls {
@@ -534,34 +616,22 @@ impl Tracker {
                     } else {
                         TEXT_STAT
                     };
-                    let mut cell = stat.cell(compact);
-                    if stat == Stat::Damage
-                        && let Some(n) = value
-                    {
-                        cell = cell.gap(dp(8.)).child(
-                            div()
-                                .w(dp(if compact { 22. } else { 58. }))
-                                .h(dp(4.))
-                                .bg(rgba(0xffffff1a))
-                                .rounded_full()
-                                .child(
-                                    div()
-                                        .w(relative(n as f32 / max_damage as f32))
-                                        .h_full()
-                                        .bg(rgb(tint))
-                                        .rounded_full(),
-                                ),
-                        );
-                    }
-                    cell.child(
-                        text(number(value), 15., color)
-                            .text_right()
-                            .when(stat == Stat::Damage, |v| v.w(dp(62.)))
-                            .when(mine || stat == self.sort.stat, |v| {
+                    stat.cell(compact).child(
+                        text(number(value), if compact { 13. } else { 15. }, color)
+                            .when(leader || mine || stat == self.sort.stat, |v| {
                                 v.font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .when(leader, |v| {
+                                v.relative().child(
+                                    icon("leader.svg", if compact { 9. } else { 11. }, color)
+                                        .absolute()
+                                        .top(dp(-4.))
+                                        .right(dp(if compact { -6. } else { -9. })),
+                                )
                             }),
                     )
                 }))
+                .child(build::items(p, layout.items, height, layout.slots).ml(dp(6.)))
         });
         column()
             .w_full()
@@ -571,7 +641,13 @@ impl Tracker {
             .overflow_hidden()
             .border_1()
             .border_color(rgb(BORDER))
-            .child(self.team_header(team, team == game.winner && game.duration > 0, compact, cx))
+            .child(self.team_header(
+                team,
+                team == game.winner && game.duration > 0,
+                souls,
+                layout,
+                cx,
+            ))
             .children(rows)
     }
 
@@ -753,9 +829,7 @@ impl Tracker {
                 .map(|p| p.kills)
                 .sum::<u32>()
         };
-        let height = ((f32::from(viewport.height) - 489.) / 12.)
-            .clamp(35., 54.)
-            .floor();
+        let layout = BoardLayout::new(viewport, game.players());
         pane.child(
             row()
                 .w_full()
@@ -816,9 +890,9 @@ impl Tracker {
                         ),
                 ),
         )
-        .child(self.scoreboard(feed, game, Team::Amber, compact, height, cx))
+        .child(self.scoreboard(feed, game, Team::Amber, layout, cx))
         .child(div().flex_none().h(dp(13.)))
-        .child(self.scoreboard(feed, game, Team::Sapphire, compact, height, cx))
+        .child(self.scoreboard(feed, game, Team::Sapphire, layout, cx))
     }
 }
 
@@ -826,6 +900,28 @@ impl Tracker {
 mod tests {
     use super::{Game, Player, Sort, Stat, Team, number};
     use crate::model::Award;
+
+    #[test]
+    fn match_leaders_include_ties_and_exclude_deaths_and_empty_stats() {
+        let player = |team, kills, healing| -> Player {
+            serde_json::from_value(serde_json::json!({
+                "account": 1, "hero": 1, "team": team, "kills": kills, "deaths": 2,
+                "assists": 0, "souls": 2500, "last_hits": 0, "healing": healing
+            }))
+            .unwrap()
+        };
+        let players = [player("Amber", 3, Some(100)), player("Sapphire", 5, None)];
+        for p in &players {
+            assert!(Stat::Souls.leads(Some(p.souls), &players));
+            assert!(!Stat::Deaths.leads(Some(p.deaths), &players));
+            assert!(!Stat::Assists.leads(Some(p.assists), &players));
+            assert!(!Stat::Damage.leads(p.damage, &players));
+        }
+        assert!(Stat::Kills.leads(Some(5), &players));
+        assert!(!Stat::Kills.leads(Some(3), &players));
+        assert!(Stat::Healing.leads(Some(100), &players));
+        assert!(!Stat::Healing.leads(None, &players));
+    }
 
     #[test]
     fn formats_stat_numbers_across_scales() {
@@ -838,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn more_stats_keep_missing_values_last_in_both_directions() {
+    fn objective_damage_keeps_missing_values_last_in_both_directions() {
         let player = |account, damage| {
             serde_json::from_value(serde_json::json!({
                 "account": account, "hero": 1, "team": "Amber", "kills": 0, "deaths": 0,

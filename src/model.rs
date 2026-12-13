@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -66,6 +66,28 @@ impl Award {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemKind {
+    Weapon,
+    Spirit,
+    Vitality,
+}
+
+#[derive(Deserialize)]
+pub struct Upgrade {
+    pub name: &'static str,
+    pub cost: u32,
+    pub kind: ItemKind,
+}
+
+pub fn upgrade(id: u32) -> Option<&'static Upgrade> {
+    static UPGRADES: LazyLock<HashMap<u32, Upgrade>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../assets/upgrades.json")).expect("bundled upgrades")
+    });
+    UPGRADES.get(&id)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     pub outcome: Option<Outcome>,
@@ -84,6 +106,8 @@ pub struct Player {
     pub damage_taken: Option<u32>,
     pub boss_damage: Option<u32>,
     pub award: Option<Award>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

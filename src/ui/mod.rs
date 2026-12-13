@@ -1,4 +1,5 @@
 mod analytics;
+mod build;
 mod history;
 mod saved;
 mod scoreboard;

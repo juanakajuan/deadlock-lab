@@ -634,6 +634,7 @@ mod tests {
                 damage_taken: None,
                 boss_damage: None,
                 award: None,
+                items: None,
             },
             roster: None,
             timeline: None,

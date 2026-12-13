@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import json
 from math import cos, sin, pi
@@ -54,10 +55,36 @@ def hero(data):
     small.save(ROOT / f'{data["id"]}-small.webp', quality=95)
 
 
+def item_icon(item):
+    for field in ("shop_image_webp", "shop_image", "image_webp", "image"):
+        url = item.get(field)
+        if not url:
+            continue
+        if not url.startswith(CDN):
+            raise ValueError(f"Unexpected item icon URL for {item['name']}")
+        try:
+            image = picture(url)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            continue
+        image.thumbnail((64, 64))
+        image.save(ROOT / "items" / f"{item['id']}.webp", quality=92)
+        return
+    raise ValueError(f"No icon for {item['name']}")
+
+
 def download():
+    items = [i for i in json.loads(fetch(API + "items"))
+             if i["type"] == "upgrade" and not i["name"].startswith("upgrade_")]
+    upgrades = {i["id"]: {"name": i["name"], "cost": i["cost"], "kind": i["item_slot_type"]}
+                for i in items}
+    (ROOT / "upgrades.json").write_text(json.dumps(upgrades, indent=2, ensure_ascii=False) + "\n")
+    (ROOT / "items").mkdir()
     roster = [h for h in json.loads(fetch(API + "heroes")) if h["player_selectable"] or not h["in_development"]]
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(hero, roster))
+        list(pool.map(item_icon, items))
     names = {h["id"]: h["name"] for h in roster}
     (ROOT / "heroes.json").write_text(json.dumps(names, indent=2, ensure_ascii=False) + "\n")
     fonts = json.loads(fetch(API + "fonts"))
@@ -86,5 +113,8 @@ if __name__ == "__main__":
     with TemporaryDirectory(dir=ASSETS) as staging:
         ROOT = Path(staging)
         download()
-        for path in ROOT.iterdir():
-            path.replace(ASSETS / path.name)
+        for path in ROOT.rglob("*"):
+            if path.is_file():
+                target = ASSETS / path.relative_to(ROOT)
+                target.parent.mkdir(exist_ok=True)
+                path.replace(target)

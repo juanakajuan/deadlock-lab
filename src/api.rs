@@ -104,7 +104,7 @@ fn award(rank: Option<u32>) -> Option<Award> {
 }
 
 impl Line {
-    fn player(&self) -> Player {
+    fn player(&self, duration: Option<u32>) -> Player {
         let last = self.stats.as_deref().and_then(|stats| stats.last());
         Player {
             outcome: match self.player_match_outcome {
@@ -130,6 +130,7 @@ impl Line {
             damage: last.and_then(|s| s.player_damage),
             healing: last.and_then(|s| s.player_healing),
             award: award(self.mvp_rank),
+            items: duration.map(|end| self.inventory(end)),
         }
     }
 }
@@ -148,7 +149,7 @@ fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
         .into_iter()
         .filter_map(|row| serde_json::from_value::<HistoryEntry>(row).ok())
         .filter(|row| row.line.account_id == account)
-        .map(|row| row.header.game(row.line.player(), None))
+        .map(|row| row.header.game(row.line.player(None), None))
         .collect();
     ensure!(empty || !games.is_empty(), "no usable match history rows");
     Ok(games)
@@ -181,7 +182,11 @@ impl MatchInfo {
             self.header.match_id == id,
             "metadata is for a different match"
         );
-        let roster: Vec<_> = self.players.iter().map(Line::player).collect();
+        let roster: Vec<_> = self
+            .players
+            .iter()
+            .map(|line| line.player(Some(self.header.duration_s)))
+            .collect();
         ensure!(
             roster.iter().any(|p| p.team == Team::Amber)
                 && roster.iter().any(|p| p.team == Team::Sapphire),
@@ -285,6 +290,7 @@ mod tests {
         );
         assert_eq!((game.me.damage, game.me.healing), (None, None));
         assert!(game.roster.is_none());
+        assert_eq!(game.me.items, None);
         assert!(!game.details_checked);
     }
 
@@ -294,7 +300,7 @@ mod tests {
             "account_id": 4, "team": 0, "hero_id": 1, "kills": 2, "deaths": 3,
             "assists": 4, "net_worth": 2000, "last_hits": 15
         });
-        let player = |row| serde_json::from_value::<Line>(row).unwrap().player();
+        let player = |row| serde_json::from_value::<Line>(row).unwrap().player(None);
         assert_eq!(player(row.clone()).award, None);
         for (rank, expected) in [
             (None, None),
@@ -393,6 +399,29 @@ mod tests {
     }
 
     #[test]
+    fn inventory_orders_equipped_upgrades_and_removes_consumed_components() {
+        use crate::model::{ItemKind, upgrade};
+        let player: Line = serde_json::from_value(json!({
+            "account_id": 4, "team": 0, "hero_id": 1, "kills": 2, "deaths": 3,
+            "assists": 4, "net_worth": 2000, "last_hits": 15,
+            "items": [
+                {"game_time_s": 299, "item_id": 3077079169_u32, "sold_time_s": 299},
+                {"game_time_s": 299, "item_id": 2064029594, "sold_time_s": 0},
+                {"game_time_s": 73, "item_id": 1998374645, "sold_time_s": 0},
+                {"game_time_s": 220, "item_id": 968099481, "sold_time_s": "invalid"}
+            ]
+        }))
+        .unwrap();
+        let items = player.inventory(600);
+        assert_eq!(items, [1998374645, 2064029594]);
+        let burst = upgrade(items[0]).unwrap();
+        assert_eq!(
+            (burst.name, burst.kind, burst.cost),
+            ("Mystic Burst", ItemKind::Spirit, 800)
+        );
+    }
+
+    #[test]
     fn timeline_uses_complete_samples_and_marks_the_first_opposite_lead_after_a_tie() {
         use crate::model::{MatchEvent, Moment};
         let metadata: Metadata = serde_json::from_value(json!({"match_info": {
@@ -436,6 +465,9 @@ mod tests {
         .unwrap();
         let game = metadata.match_info.scoreboard(42, 5).unwrap().unwrap();
         assert_eq!(game.me.damage, Some(950));
+        assert_eq!(game.me.items, Some(vec![3077079169, 968099481]));
+        assert_eq!(game.players()[0].items, Some(vec![1548066885]));
+        assert_eq!(game.players()[2].items, Some(vec![]));
         let events: Vec<_> = game
             .timeline
             .unwrap()

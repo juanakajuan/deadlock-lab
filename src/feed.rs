@@ -37,6 +37,7 @@ impl Library {
                 g.roster.is_none(),
                 !g.details_checked,
                 g.timeline.is_none(),
+                g.me.items.is_none(),
             )
         });
         self.games.dedup_by(|dup, kept| {
@@ -66,9 +67,13 @@ impl Library {
     }
 
     fn complete(&self, id: u64) -> bool {
-        self.games
-            .iter()
-            .any(|g| g.id == id && g.roster.is_some() && g.details_checked && g.timeline.is_some())
+        self.games.iter().any(|g| {
+            g.id == id
+                && g.roster.is_some()
+                && g.details_checked
+                && g.timeline.is_some()
+                && g.me.items.is_some()
+        })
     }
 }
 
@@ -498,6 +503,7 @@ mod tests {
         let mut feed = Feed::from_cache(1, Library::default(), tx);
         let mut game = cached_roster();
         game.details_checked = true;
+        game.me.items = Some(vec![]);
         game.timeline = Some(vec![]);
         feed.book.merge([game.clone()]);
         feed.reconcile_selection(None);
@@ -540,6 +546,7 @@ mod tests {
         fresh.details_checked = true;
         fresh.timeline = Some(vec![]);
         fresh.me.award = Some(Award::Mvp);
+        fresh.me.items = Some(vec![]);
         fresh.roster = Some(vec![fresh.me.clone()]);
         book.merge([fresh]);
         book.merge([Game {
@@ -562,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn checked_legacy_roster_refreshes_once_even_when_timeline_is_empty() {
+    fn legacy_scoreboard_refreshes_once_even_with_empty_timeline_and_inventory() {
         let mut book = Library::default();
         let legacy = Game {
             details_checked: true,
@@ -570,11 +577,17 @@ mod tests {
         };
         book.merge([legacy.clone()]);
         assert!(!book.complete(2));
-        book.merge([Game {
+        let old = Game {
             timeline: Some(vec![]),
-            ..legacy.clone()
-        }]);
-        book.merge([legacy]);
+            ..legacy
+        };
+        book.merge([old.clone()]);
+        assert!(!book.complete(2));
+        let mut refreshed = old.clone();
+        refreshed.me.items = Some(vec![]);
+        refreshed.roster = Some(vec![refreshed.me.clone()]);
+        book.merge([refreshed]);
+        book.merge([old]);
         let saved = serde_json::to_vec(&book).unwrap();
         let reloaded: Library = serde_json::from_slice(&saved).unwrap();
         assert!(reloaded.complete(2));
@@ -636,6 +649,7 @@ mod tests {
             boss_damage: None,
             outcome: None,
             award: None,
+            items: None,
         };
         let summary = Game {
             id: 2,
@@ -683,6 +697,7 @@ mod tests {
             boss_damage: None,
             outcome: None,
             award: None,
+            items: None,
         };
         let base = |id, start, match_mode, with_roster: bool| Game {
             id,
