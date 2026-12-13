@@ -633,6 +633,7 @@ mod tests {
                 award: None,
             },
             roster: None,
+            timeline: None,
             details_checked: false,
         }
     }

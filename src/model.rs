@@ -87,6 +87,20 @@ pub struct Player {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    pub at: u32,
+    pub event: MatchEvent,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MatchEvent {
+    Souls { amber_lead: i64, changed: bool },
+    Purchase(String),
+    Destroyed { owner: Team, objective: String },
+    MidBoss { killed_by: Team },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Game {
     pub id: u64,
     pub start: i64,
@@ -97,6 +111,8 @@ pub struct Game {
     pub match_mode: Option<u32>,
     pub me: Player,
     pub roster: Option<Vec<Player>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<Vec<Moment>>,
     #[serde(default)]
     pub details_checked: bool,
 }
@@ -172,6 +188,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(cached.match_mode, None);
+        assert_eq!(cached.timeline, None);
         assert_eq!(cached.game_mode(), GameMode::Standard);
     }
 }

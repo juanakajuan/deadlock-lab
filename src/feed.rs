@@ -36,6 +36,7 @@ impl Library {
                 std::cmp::Reverse(g.id),
                 g.roster.is_none(),
                 !g.details_checked,
+                g.timeline.is_none(),
             )
         });
         self.games.dedup_by(|dup, kept| {
@@ -67,7 +68,7 @@ impl Library {
     fn complete(&self, id: u64) -> bool {
         self.games
             .iter()
-            .any(|g| g.id == id && g.roster.is_some() && g.details_checked)
+            .any(|g| g.id == id && g.roster.is_some() && g.details_checked && g.timeline.is_some())
     }
 }
 
@@ -524,6 +525,7 @@ mod tests {
         book.merge([cached_roster()]);
         let mut fresh = cached_roster();
         fresh.details_checked = true;
+        fresh.timeline = Some(vec![]);
         fresh.me.award = Some(Award::Mvp);
         fresh.roster = Some(vec![fresh.me.clone()]);
         book.merge([fresh]);
@@ -547,13 +549,19 @@ mod tests {
     }
 
     #[test]
-    fn checked_roster_without_awards_stays_complete_after_reload() {
+    fn checked_legacy_roster_refreshes_once_even_when_timeline_is_empty() {
         let mut book = Library::default();
-        book.merge([cached_roster()]);
-        book.merge([Game {
+        let legacy = Game {
             details_checked: true,
             ..cached_roster()
+        };
+        book.merge([legacy.clone()]);
+        assert!(!book.complete(2));
+        book.merge([Game {
+            timeline: Some(vec![]),
+            ..legacy.clone()
         }]);
+        book.merge([legacy]);
         let saved = serde_json::to_vec(&book).unwrap();
         let reloaded: Library = serde_json::from_slice(&saved).unwrap();
         assert!(reloaded.complete(2));
@@ -625,6 +633,7 @@ mod tests {
             match_mode: None,
             me: me.clone(),
             roster: None,
+            timeline: None,
             details_checked: false,
         };
         let mut book = Library::default();
@@ -671,6 +680,7 @@ mod tests {
             match_mode,
             me: me.clone(),
             roster: with_roster.then(|| vec![me.clone()]),
+            timeline: None,
             details_checked: false,
         };
 

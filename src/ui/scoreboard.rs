@@ -759,6 +759,7 @@ mod tests {
             mode: 1,
             match_mode: None,
             me: player(1, None),
+            timeline: None,
             roster: Some(vec![
                 player(1, None),
                 player(2, Some(0)),
@@ -800,6 +801,7 @@ mod tests {
             mode: 1,
             match_mode: None,
             roster: Some(vec![mvp, me.clone()]),
+            timeline: None,
             details_checked: true,
             me,
         };

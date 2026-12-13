@@ -1,3 +1,5 @@
+mod timeline;
+
 use std::time::Duration;
 
 use anyhow::{Result, ensure};
@@ -51,6 +53,7 @@ impl Header {
             match_mode: self.match_mode,
             me,
             details_checked: roster.is_some(),
+            timeline: None,
             roster,
         }
     }
@@ -58,6 +61,10 @@ impl Header {
 
 #[derive(Deserialize)]
 struct Stats {
+    #[serde(default, deserialize_with = "timeline::number")]
+    time_stamp_s: Option<u32>,
+    #[serde(default, deserialize_with = "timeline::number")]
+    net_worth: Option<u32>,
     player_damage: Option<u32>,
     player_healing: Option<u32>,
     player_damage_taken: Option<u32>,
@@ -83,6 +90,8 @@ struct Line {
     denies: Option<u32>,
     player_match_outcome: Option<i32>,
     stats: Option<Vec<Stats>>,
+    #[serde(default, deserialize_with = "timeline::rows")]
+    items: Vec<timeline::Item>,
     mvp_rank: Option<u32>,
 }
 
@@ -95,7 +104,7 @@ fn award(rank: Option<u32>) -> Option<Award> {
 }
 
 impl Line {
-    fn player(self) -> Player {
+    fn player(&self) -> Player {
         let last = self.stats.as_deref().and_then(|stats| stats.last());
         Player {
             outcome: match self.player_match_outcome {
@@ -160,6 +169,10 @@ struct MatchInfo {
     #[serde(flatten)]
     header: Header,
     players: Vec<Line>,
+    #[serde(default, deserialize_with = "timeline::rows")]
+    objectives: Vec<timeline::Objective>,
+    #[serde(default, deserialize_with = "timeline::rows")]
+    mid_boss: Vec<timeline::MidBoss>,
 }
 
 impl MatchInfo {
@@ -168,16 +181,19 @@ impl MatchInfo {
             self.header.match_id == id,
             "metadata is for a different match"
         );
-        let roster: Vec<_> = self.players.into_iter().map(Line::player).collect();
+        let roster: Vec<_> = self.players.iter().map(Line::player).collect();
         ensure!(
             roster.iter().any(|p| p.team == Team::Amber)
                 && roster.iter().any(|p| p.team == Team::Sapphire),
             "missing opposing team"
         );
-        let Some(me) = roster.iter().find(|p| p.account == account) else {
+        let Some(index) = roster.iter().position(|p| p.account == account) else {
             return Ok(None);
         };
-        Ok(Some(self.header.game(me.clone(), Some(roster))))
+        let timeline = self.timeline(&self.players[index]);
+        let mut game = self.header.game(roster[index].clone(), Some(roster));
+        game.timeline = Some(timeline);
+        Ok(Some(game))
     }
 }
 
@@ -374,6 +390,120 @@ mod tests {
         );
         assert_eq!(game.players()[0].damage_taken, None);
         assert_eq!(game.players()[0].damage, None);
+    }
+
+    #[test]
+    fn timeline_uses_complete_samples_and_marks_the_first_opposite_lead_after_a_tie() {
+        use crate::model::{MatchEvent, Moment};
+        let metadata: Metadata = serde_json::from_value(json!({"match_info": {
+            "match_id": 42, "start_time": 100, "game_mode": 1, "duration_s": 600,
+            "winning_team": 0, "players": [
+                {"account_id": 4, "team": 0, "hero_id": 1, "kills": 2, "deaths": 3,
+                 "assists": 4, "net_worth": 3000, "last_hits": 15,
+                 "items": [{"game_time_s": 90, "item_id": 1548066885}],
+                 "stats": [{"time_stamp_s": 180, "net_worth": 900},
+                           {"time_stamp_s": 360, "net_worth": 1700},
+                           {"time_stamp_s": 540, "net_worth": 2500},
+                           {"time_stamp_s": 600, "net_worth": 3000}]},
+                {"account_id": 5, "team": 1, "hero_id": 2, "kills": 3, "deaths": 2,
+                 "assists": 1, "net_worth": 6000, "last_hits": 12,
+                 "stats": [{"time_stamp_s": 360, "net_worth": 3400},
+                           {"time_stamp_s": 180, "net_worth": 1600},
+                           {"time_stamp_s": 540, "net_worth": 4500},
+                           {"time_stamp_s": 540, "net_worth": 4500},
+                           {"time_stamp_s": 600, "net_worth": 6000, "player_damage": 950}],
+                 "items": [{"game_time_s": 314, "item_id": 1009965641, "sold_time_s": 480},
+                           {"game_time_s": 1, "item_id": 2656490109_u32, "upgrade_id": 0},
+                           {"game_time_s": 82, "item_id": 2656490109_u32, "upgrade_id": 47109322},
+                           {"game_time_s": 197, "item_id": 3077079169_u32, "sold_time_s": 0},
+                           {"game_time_s": 197, "item_id": 968099481},
+                           {"game_time_s": 601, "item_id": 968099481}, null]},
+                {"account_id": 6, "team": 0, "hero_id": 3, "kills": 1, "deaths": 1,
+                 "assists": 1, "net_worth": 2600, "last_hits": 9,
+                 "stats": [{"time_stamp_s": 180, "net_worth": 950},
+                           {"time_stamp_s": 360, "net_worth": 1700},
+                           {"time_stamp_s": 540, "net_worth": null},
+                           {"time_stamp_s": 600, "net_worth": 2600}]}
+            ],
+            "objectives": [
+                {"team": 0, "team_objective_id": 4, "destroyed_time_s": 415},
+                {"team": 1, "team_objective_id": 5, "destroyed_time_s": 0},
+                {"team": 1, "team_objective_id": 5, "destroyed_time_s": null},
+                {"team": 2, "team_objective_id": 8, "destroyed_time_s": 100}
+            ],
+            "mid_boss": [{"team_killed": 1, "team_claimed": 0, "destroyed_time_s": 550}]
+        }}))
+        .unwrap();
+        let game = metadata.match_info.scoreboard(42, 5).unwrap().unwrap();
+        assert_eq!(game.me.damage, Some(950));
+        let events: Vec<_> = game
+            .timeline
+            .unwrap()
+            .into_iter()
+            .map(|Moment { at, event }| (at, event))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (
+                    180,
+                    MatchEvent::Souls {
+                        amber_lead: 250,
+                        changed: false
+                    }
+                ),
+                (197, MatchEvent::Purchase("High-Velocity Rounds".into())),
+                (197, MatchEvent::Purchase("Extra Spirit".into())),
+                (314, MatchEvent::Purchase("Monster Rounds".into())),
+                (
+                    360,
+                    MatchEvent::Souls {
+                        amber_lead: 0,
+                        changed: false
+                    }
+                ),
+                (
+                    415,
+                    MatchEvent::Destroyed {
+                        owner: Team::Amber,
+                        objective: "Guardian · Lane 4".into()
+                    }
+                ),
+                (
+                    550,
+                    MatchEvent::MidBoss {
+                        killed_by: Team::Sapphire
+                    }
+                ),
+                (
+                    600,
+                    MatchEvent::Souls {
+                        amber_lead: -400,
+                        changed: true
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_or_invalid_timeline_fields_do_not_discard_the_scoreboard() {
+        let info: MatchInfo = serde_json::from_value(json!({
+            "match_id": 42, "start_time": 100, "game_mode": 1, "duration_s": 300,
+            "winning_team": 0, "objectives": null, "mid_boss": {}, "players": [
+                {"account_id": 4, "team": 0, "hero_id": 1, "kills": 2, "deaths": 3,
+                 "assists": 4, "net_worth": 2000, "last_hits": 15, "items": null,
+                 "stats": [{"time_stamp_s": 180, "net_worth": 1900}]},
+                {"account_id": 5, "team": 1, "hero_id": 2, "kills": 3, "deaths": 2,
+                 "assists": 1, "net_worth": 1000, "last_hits": 12,
+                 "items": [{"item_id": 1009965641}, {"game_time_s": -10, "item_id": 1009965641}],
+                 "stats": [{"time_stamp_s": 180, "net_worth": "unknown", "player_damage": 123}]}
+            ]
+        }))
+        .unwrap();
+        let game = info.scoreboard(42, 5).unwrap().unwrap();
+        assert_eq!(game.timeline, Some(vec![]));
+        assert_eq!(game.me.damage, Some(123));
     }
 
     #[test]
