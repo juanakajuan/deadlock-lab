@@ -2,9 +2,9 @@ use super::*;
 use chrono::{DateTime, Local, NaiveDate};
 use std::ops::Range;
 
-const ROW_HEIGHT: Pixels = px(74.);
-const ROW_GAP: Pixels = px(7.);
-const LIST_TOP_PADDING: Pixels = px(12.);
+const ROW_HEIGHT: f32 = 74.;
+const ROW_GAP: f32 = 7.;
+const LIST_TOP_PADDING: f32 = 12.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Filter {
@@ -112,7 +112,7 @@ impl Session {
             format!("{}h {:02}m", minutes / 60, minutes % 60)
         };
         row()
-            .gap(px(7.))
+            .gap(dp(7.))
             .child(text("Today", 13., MUTED))
             .child(text(format!("{}W", self.wins), 13., WIN).font_weight(FontWeight::SEMIBOLD))
             .child(text(format!("{}L", self.losses), 13., LOSS).font_weight(FontWeight::SEMIBOLD))
@@ -193,10 +193,10 @@ fn top_heroes_panel(
     short: bool,
     cx: &Context<Tracker>,
 ) -> Div {
-    column().gap(px(6.)).child(label("TOP HEROES")).child(
+    column().gap(dp(6.)).child(label("TOP HEROES")).child(
         column()
             .when(short, |c| c.flex_row())
-            .gap(px(4.))
+            .gap(dp(4.))
             .children(heroes.iter().map(|&hero| {
                 let active = selected == Some(hero.hero);
                 let rate_color = if hero.wins * 2 >= hero.games {
@@ -209,10 +209,10 @@ fn top_heroes_panel(
                     .cursor_pointer()
                     .when(short, |r| r.flex_1().justify_center())
                     .min_w_0()
-                    .h(px(30.))
-                    .px(px(if short { 4. } else { 8. }))
-                    .gap(px(if short { 4. } else { 8. }))
-                    .rounded(px(RADIUS_SM))
+                    .h(dp(30.))
+                    .px(dp(if short { 4. } else { 8. }))
+                    .gap(dp(if short { 4. } else { 8. }))
+                    .rounded(dp(RADIUS_SM))
                     .bg(rgb(if active { GOLD_SURFACE } else { BG }))
                     .border_1()
                     .border_color(rgb(if active { GOLD_BORDER } else { BORDER_SUBTLE }))
@@ -223,8 +223,8 @@ fn top_heroes_panel(
                     }))
                     .child(
                         portrait(hero.hero, true)
-                            .size(px(22.))
-                            .rounded(px(RADIUS_XS))
+                            .size(dp(22.))
+                            .rounded(dp(RADIUS_XS))
                             .object_fit(ObjectFit::Contain),
                     )
                     .when(!short, |r| {
@@ -245,7 +245,7 @@ fn top_heroes_panel(
                     .child(
                         text(format!("{:.0}%", hero.win_rate()), 13., rate_color)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .w(px(34.))
+                            .w(dp(34.))
                             .text_right()
                             .flex_none(),
                     )
@@ -261,22 +261,22 @@ fn form(games: &[&Game]) -> Div {
     let wins = games.iter().filter(|g| g.result() == Outcome::Win).count();
     let rate = 100. * wins as f32 / n as f32;
     column()
-        .gap(px(8.))
+        .gap(dp(8.))
         .child(
             row()
-                .gap(px(7.))
+                .gap(dp(7.))
                 .child(text(format!("Last {n}"), 13., MUTED))
                 .child(text(format!("{wins}W"), 13., WIN).font_weight(FontWeight::SEMIBOLD))
                 .child(text(format!("{}L", n - wins), 13., LOSS).font_weight(FontWeight::SEMIBOLD))
                 .child(div().flex_1())
                 .child(text(format!("{rate:.0}% win rate"), 13., TEXT)),
         )
-        .child(row().gap(px(3.)).children(games.iter().rev().map(|g| {
+        .child(row().gap(dp(3.)).children(games.iter().rev().map(|g| {
             div()
                 .flex_1()
-                .max_w(px(14.))
-                .rounded(px(2.))
-                .h(px(5.))
+                .max_w(dp(14.))
+                .rounded(dp(2.))
+                .h(dp(5.))
                 .bg(rgb(g.tint()))
         })))
 }
@@ -286,9 +286,9 @@ pub(super) fn segments() -> Div {
         .bg(rgb(BG))
         .border_1()
         .border_color(rgb(BORDER_SUBTLE))
-        .rounded(px(RADIUS_SM))
-        .p(px(2.))
-        .gap(px(2.))
+        .rounded(dp(RADIUS_SM))
+        .p(dp(2.))
+        .gap(dp(2.))
 }
 
 pub(super) fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
@@ -296,8 +296,8 @@ pub(super) fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<
     row()
         .id(title.clone())
         .justify_center()
-        .h(px(24.))
-        .rounded(px(RADIUS_XS))
+        .h(dp(24.))
+        .rounded(dp(RADIUS_XS))
         .cursor_pointer()
         .when(active, |r| r.bg(rgb(SURFACE_ACTIVE)))
         .when(!active, |r| r.hover(|s| s.bg(rgb(SURFACE_HOVER))))
@@ -362,7 +362,7 @@ impl Tracker {
             .into_iter()
             .map(|(filter, title)| {
                 segment(title, filter == self.filters.result)
-                    .px(px(if filter == Filter::All { 9. } else { 8. }))
+                    .px(dp(if filter == Filter::All { 9. } else { 8. }))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.filters.result = filter;
                         v.filters_changed(cx);
@@ -371,7 +371,7 @@ impl Tracker {
         );
         let mode_list: Vec<Option<GameMode>> = mode_options(games).collect();
         let wraps = mode_list.len() > 4;
-        let mode_pad = px(if compact { 5. } else { 7. });
+        let mode_pad = dp(if compact { 5. } else { 7. });
         let modes = segments()
             .when(wraps, |r| r.flex_wrap())
             .children(mode_list.into_iter().map(|mode| {
@@ -394,8 +394,8 @@ impl Tracker {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .px(px(pad))
-                .gap(px(12.))
+                .px(dp(pad))
+                .gap(dp(12.))
                 .child(text(
                     if self.filters.query.trim().is_empty() {
                         "No matches for these filters."
@@ -407,8 +407,8 @@ impl Tracker {
                 ))
                 .child(
                     button("clear-filters", ButtonKind::Secondary)
-                        .h(px(30.))
-                        .px(px(12.))
+                        .h(dp(30.))
+                        .px(dp(12.))
                         .child(text("Clear filters", 13., TEXT).font_weight(FontWeight::SEMIBOLD))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.filters = HistoryFilters::default();
@@ -438,33 +438,33 @@ impl Tracker {
             .track_scroll(self.history_scroll.clone())
             .flex_1()
             .min_h_0()
-            .pl(px(pad))
-            .pr(px(pad))
-            .pt(LIST_TOP_PADDING)
-            .pb(px(16.) - ROW_GAP)
+            .pl(dp(pad))
+            .pr(dp(pad))
+            .pt(dp(LIST_TOP_PADDING))
+            .pb(dp(16. - ROW_GAP))
             .into_any_element()
         };
 
         column()
             .flex_none()
-            .w(px(if compact { 308. } else { 344. }))
+            .w(dp(if compact { 308. } else { 344. }))
             .h_full()
             .bg(rgb(CHROME))
             .border_r_1()
             .border_color(rgb(BORDER))
             .child(
                 column()
-                    .gap(px(if short { 7. } else { 10. }))
-                    .px(px(pad))
-                    .pt(px(if short { 10. } else { 16. }))
-                    .pb(px(10.))
+                    .gap(dp(if short { 7. } else { 10. }))
+                    .px(dp(pad))
+                    .pt(dp(if short { 10. } else { 16. }))
+                    .pb(dp(10.))
                     .border_b_1()
                     .border_color(rgb(BORDER_SUBTLE))
                     .flex_none()
                     .child(
                         row()
                             .justify_between()
-                            .gap(px(8.))
+                            .gap(dp(8.))
                             .child(heading("Match history", 22.))
                             .child(filter),
                     )
@@ -479,10 +479,10 @@ impl Tracker {
             .child(content)
     }
 
-    pub(super) fn reveal_history_row(&self, index: usize) {
-        let step = ROW_HEIGHT + ROW_GAP;
+    pub(super) fn reveal_history_row(&self, index: usize, rem: Pixels) {
+        let step = dp(ROW_HEIGHT + ROW_GAP).to_pixels(rem);
         let top = step * index;
-        let bottom = LIST_TOP_PADDING + top + step;
+        let bottom = dp(LIST_TOP_PADDING).to_pixels(rem) + top + step;
         let scroll = self.history_scroll.0.borrow();
         let handle = &scroll.base_handle;
         let height = handle.bounds().size.height;
@@ -513,10 +513,10 @@ impl Tracker {
             .w_full()
             .flex_none()
             .overflow_hidden()
-            .h(ROW_HEIGHT)
+            .h(dp(ROW_HEIGHT))
             .cursor_pointer()
-            .rounded(px(RADIUS_MD))
-            .gap(px(if compact { 10. } else { 12. }))
+            .rounded(dp(RADIUS_MD))
+            .gap(dp(if compact { 10. } else { 12. }))
             .bg(rgb(if selected { GOLD_SURFACE } else { SURFACE }))
             .border_1()
             .border_color(rgb(if selected { GOLD_BORDER } else { BORDER_SUBTLE }))
@@ -525,9 +525,9 @@ impl Tracker {
             })
             .child(
                 portrait(game.me.hero, false)
-                    .w(px(if compact { 56. } else { 62. }))
+                    .w(dp(if compact { 56. } else { 62. }))
                     .h_full()
-                    .rounded_l(px(RADIUS_MD - 1.))
+                    .rounded_l(dp(RADIUS_MD - 1.))
                     .object_fit(ObjectFit::Contain)
                     .bg(rgb(match game.result() {
                         Outcome::Win => WIN_BG,
@@ -539,7 +539,7 @@ impl Tracker {
                 column()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
+                    .gap(dp(2.))
                     .child(
                         row().min_w_0().child(
                             ellipsis(
@@ -554,7 +554,7 @@ impl Tracker {
                         row()
                             .min_w_0()
                             .overflow_hidden()
-                            .gap(px(6.))
+                            .gap(dp(6.))
                             .child(
                                 text(game.outcome(), 13., game.tint())
                                     .font_weight(FontWeight::SEMIBOLD),
@@ -564,7 +564,7 @@ impl Tracker {
                     .child(
                         row()
                             .min_w_0()
-                            .gap(px(6.))
+                            .gap(dp(6.))
                             .child(ellipsis(mode_label(game.game_mode()), 12., MUTED))
                             .when_some(game.me.award, |r, award| r.child(award_badge(award))),
                     ),
@@ -573,8 +573,8 @@ impl Tracker {
                 column()
                     .flex_none()
                     .items_end()
-                    .pr(px(if compact { 10. } else { 12. }))
-                    .gap(px(4.))
+                    .pr(dp(if compact { 10. } else { 12. }))
+                    .gap(dp(4.))
                     .child(
                         text(game.kda(), if compact { 14. } else { 15. }, TEXT)
                             .font_weight(FontWeight::SEMIBOLD),
@@ -589,7 +589,7 @@ impl Tracker {
                 v.reset_details();
                 cx.notify();
             }));
-        div().w_full().pb(ROW_GAP).child(card)
+        div().w_full().pb(dp(ROW_GAP)).child(card)
     }
 }
 

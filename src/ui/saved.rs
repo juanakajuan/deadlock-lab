@@ -269,7 +269,7 @@ impl Tracker {
         let bookmarked = entry.is_some();
         let has_note = entry.is_some_and(|b| !b.note.is_empty());
         row()
-            .gap(px(6.))
+            .gap(dp(6.))
             .child(
                 button(
                     "bookmark",
@@ -279,8 +279,8 @@ impl Tracker {
                         ButtonKind::Secondary
                     },
                 )
-                .h(px(24.))
-                .px(px(9.))
+                .h(dp(24.))
+                .px(dp(9.))
                 .child(
                     text(
                         if bookmarked { "Saved" } else { "Bookmark" },
@@ -305,8 +305,8 @@ impl Tracker {
             )
             .child(
                 button("note", ButtonKind::Secondary)
-                    .h(px(24.))
-                    .px(px(9.))
+                    .h(dp(24.))
+                    .px(dp(9.))
                     .child(text(
                         if has_note { "Edit note" } else { "Add note" },
                         12.,
@@ -351,10 +351,10 @@ impl Tracker {
             Dialog::Remove(id) => (*id, "Remove bookmark?", "Remove", None),
         };
         let mut panel = column()
-            .w(px(500.))
-            .p(px(22.))
-            .gap(px(16.))
-            .rounded(px(RADIUS_LG))
+            .w(dp(500.))
+            .p(dp(22.))
+            .gap(dp(16.))
+            .rounded(dp(RADIUS_LG))
             .bg(rgb(PANEL))
             .border_1()
             .border_color(rgb(BORDER_STRONG))
@@ -372,13 +372,13 @@ impl Tracker {
             }
             panel = panel.child(
                 column()
-                    .gap(px(6.))
+                    .gap(dp(6.))
                     .child(
                         div()
                             .w_full()
-                            .min_h(px(135.))
-                            .p(px(12.))
-                            .rounded(px(RADIUS_SM))
+                            .min_h(dp(135.))
+                            .p(dp(12.))
+                            .rounded(dp(RADIUS_SM))
                             .border_1()
                             .border_color(rgb(GOLD_BORDER))
                             .bg(rgb(BG))
@@ -430,7 +430,7 @@ impl Tracker {
             .child(
                 panel.child(
                     row()
-                        .gap(px(8.))
+                        .gap(dp(8.))
                         .when(draft.is_some(), |r| {
                             r.child(
                                 button("paste-note", ButtonKind::Secondary)
@@ -488,8 +488,8 @@ impl Tracker {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .gap(px(12.))
-                .child(artwork("eye.png").size(px(55.)).opacity(0.65))
+                .gap(dp(12.))
+                .child(artwork("eye.png").size(dp(55.)).opacity(0.65))
                 .child(heading(title, 22.))
                 .child(body(hint, 14., MUTED));
         };
@@ -505,8 +505,8 @@ impl Tracker {
         .track_scroll(self.saved.scroll.clone())
         .flex_1()
         .min_h_0()
-        .px(px(14.))
-        .pb(px(12.));
+        .px(dp(14.))
+        .pb(dp(12.));
         div()
             .flex()
             .flex_1()
@@ -516,14 +516,14 @@ impl Tracker {
                 column()
                     .h_full()
                     .flex_none()
-                    .w(px(if compact { 308. } else { 344. }))
+                    .w(dp(if compact { 308. } else { 344. }))
                     .bg(rgb(CHROME))
                     .border_r_1()
                     .border_color(rgb(BORDER))
                     .child(
                         row()
-                            .px(px(16.))
-                            .py(px(20.))
+                            .px(dp(16.))
+                            .py(dp(20.))
                             .justify_between()
                             .child(heading("Saved matches", 22.))
                             .child(label(count.to_string())),
@@ -542,33 +542,33 @@ impl Tracker {
         } else {
             entry.note.as_str()
         };
-        div().w_full().pb(px(8.)).child(
+        div().w_full().pb(dp(8.)).child(
             row()
                 .id(("saved-game", game.id))
                 .w_full()
-                .h(px(84.))
-                .p(px(10.))
-                .gap(px(10.))
+                .h(dp(84.))
+                .p(dp(10.))
+                .gap(dp(10.))
                 .cursor_pointer()
-                .rounded(px(RADIUS_MD))
+                .rounded(dp(RADIUS_MD))
                 .border_1()
                 .bg(rgb(if selected { GOLD_SURFACE } else { SURFACE }))
                 .border_color(rgb(if selected { GOLD_BORDER } else { BORDER_SUBTLE }))
                 .when(!selected, |r| r.hover(|s| s.bg(rgb(SURFACE_HOVER))))
                 .child(
                     portrait(game.me.hero, true)
-                        .size(px(40.))
+                        .size(dp(40.))
                         .object_fit(ObjectFit::Contain),
                 )
                 .child(
                     column()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(2.))
+                        .gap(dp(2.))
                         .child(
                             row()
                                 .justify_between()
-                                .gap(px(6.))
+                                .gap(dp(6.))
                                 .child(
                                     ellipsis(hero_name(game.me.hero), 15., TEXT)
                                         .font_weight(FontWeight::SEMIBOLD),

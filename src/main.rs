@@ -31,6 +31,11 @@ impl AssetSource for Assets {
     }
 }
 
+const MIN_SIZE: gpui::Size<gpui::Pixels> = gpui::Size {
+    width: px(970.),
+    height: px(610.),
+};
+
 fn main() {
     Application::new().with_assets(Assets).run(|cx: &mut App| {
         let fonts = [
@@ -50,23 +55,31 @@ fn main() {
             }
         })
         .detach();
-        let mut initial = size(px(1320.), px(910.));
+        let local = local::Local::discover();
+        let scale = ui::Scale::load(&local);
+        let mut initial = size(px(1320.), px(910.)).map(|n| n * scale.factor());
         if let Some(display) = cx.primary_display() {
             let screen = display.bounds().size;
-            initial.width = initial.width.min(screen.width - px(20.)).max(px(970.));
-            initial.height = initial.height.min(screen.height - px(68.)).max(px(610.));
+            initial.width = initial
+                .width
+                .min(screen.width - px(20.))
+                .max(MIN_SIZE.width);
+            initial.height = initial
+                .height
+                .min(screen.height - px(68.))
+                .max(MIN_SIZE.height);
         }
         let bounds = Bounds::centered(None, initial, cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(970.), px(610.))),
+                window_min_size: Some(MIN_SIZE),
                 app_id: Some("deadlock-lab".into()),
                 ..Default::default()
             },
             |window, cx| {
                 window.set_window_title("Deadlock Lab");
-                cx.new(|cx| ui::Tracker::new(window, cx))
+                cx.new(|cx| ui::Tracker::new(local, scale, window, cx))
             },
         )
         .expect("open Deadlock Lab");

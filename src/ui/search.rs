@@ -72,10 +72,10 @@ impl Tracker {
             .id("history-search")
             .flex_1()
             .min_w_0()
-            .h(px(30.))
-            .px(px(8.))
-            .gap(px(5.))
-            .rounded(px(RADIUS_SM))
+            .h(dp(30.))
+            .px(dp(8.))
+            .gap(dp(5.))
+            .rounded(dp(RADIUS_SM))
             .cursor_text()
             .bg(rgb(BG))
             .border_1()
@@ -93,7 +93,7 @@ impl Tracker {
             .when(query.is_empty(), |field| {
                 field
                     .when(editing, |field| {
-                        field.child(div().w(px(1.)).h(px(15.)).bg(rgb(GOLD)))
+                        field.child(div().w(dp(1.)).h(dp(15.)).bg(rgb(GOLD)))
                     })
                     .child(ellipsis("ID or hero", 13., MUTED).flex_1())
                     .child(text("Ctrl+F", 12., MUTED))
@@ -106,7 +106,7 @@ impl Tracker {
                             .id("clear-search")
                             .cursor_pointer()
                             .h_full()
-                            .px(px(3.))
+                            .px(dp(3.))
                             .child(text("×", 16., MUTED))
                             .on_click(cx.listener(|v, _, _, cx| {
                                 cx.stop_propagation();
@@ -116,9 +116,9 @@ impl Tracker {
                     )
             });
         let picker = button("hero-filter", ButtonKind::Secondary)
-            .h(px(30.))
-            .px(px(8.))
-            .w(px(112.))
+            .h(dp(30.))
+            .px(dp(8.))
+            .w(dp(112.))
             .when(hero.is_some() || open, |b| {
                 b.bg(rgb(GOLD_SURFACE)).border_color(rgb(GOLD_BORDER))
             })
@@ -137,7 +137,7 @@ impl Tracker {
             }));
         row()
             .relative()
-            .gap(px(6.))
+            .gap(dp(6.))
             .child(field)
             .child(picker)
             .when(open, |controls| {
@@ -153,12 +153,12 @@ impl Tracker {
         column()
             .id("hero-options")
             .absolute()
-            .top(px(34.))
+            .top(dp(34.))
             .right_0()
-            .w(px(172.))
-            .max_h(px(240.))
-            .p(px(4.))
-            .rounded(px(RADIUS_SM))
+            .w(dp(172.))
+            .max_h(dp(240.))
+            .p(dp(4.))
+            .rounded(dp(RADIUS_SM))
             .bg(rgb(PANEL))
             .border_1()
             .border_color(rgb(BORDER_STRONG))
@@ -176,18 +176,18 @@ impl Tracker {
                         let name = hero.map(hero_name).unwrap_or_else(|| "All heroes".into());
                         row()
                             .id(("hero-option", hero.map_or(0, |id| u64::from(id) + 1)))
-                            .h(px(30.))
+                            .h(dp(30.))
                             .flex_none()
-                            .px(px(7.))
-                            .gap(px(7.))
+                            .px(dp(7.))
+                            .gap(dp(7.))
                             .cursor_pointer()
-                            .rounded(px(RADIUS_XS))
+                            .rounded(dp(RADIUS_XS))
                             .when(hero == self.filters.hero, |r| r.bg(rgb(GOLD_SURFACE)))
                             .hover(|s| s.bg(rgb(SURFACE_HOVER)))
                             .when_some(hero, |r, id| {
                                 r.child(
                                     portrait(id, true)
-                                        .size(px(22.))
+                                        .size(dp(22.))
                                         .object_fit(ObjectFit::Contain),
                                 )
                             })

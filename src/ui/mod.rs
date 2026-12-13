@@ -4,7 +4,10 @@ mod saved;
 mod scoreboard;
 mod scroll;
 mod search;
+mod settings;
 mod timeline;
+pub(crate) use settings::Scale;
+use settings::dp;
 
 use scroll::Glide;
 
@@ -106,13 +109,13 @@ fn column() -> Div {
     div().flex().flex_col()
 }
 
-fn line_height_for(size: f32) -> Pixels {
-    px((size * 1.35).ceil().max(size + 5.))
+fn line_height_for(size: f32) -> Rems {
+    dp((size * 1.35).ceil().max(size + 5.))
 }
 
 fn text(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
     div()
-        .text_size(px(size))
+        .text_size(dp(size))
         .line_height(line_height_for(size))
         .text_color(rgb(color))
         .whitespace_nowrap()
@@ -121,8 +124,8 @@ fn text(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
 
 fn body(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
     div()
-        .text_size(px(size))
-        .line_height(px((size * 1.45).ceil()))
+        .text_size(dp(size))
+        .line_height(dp((size * 1.45).ceil()))
         .text_color(rgb(color))
         .whitespace_normal()
         .child(s.into())
@@ -131,7 +134,7 @@ fn body(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
 fn ellipsis(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
     let lh = line_height_for(size);
     div()
-        .text_size(px(size))
+        .text_size(dp(size))
         .line_height(lh)
         .h(lh)
         .text_color(rgb(color))
@@ -143,7 +146,7 @@ fn ellipsis(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
 
 fn heading(s: impl Into<SharedString>, size: f32) -> Div {
     text(s, size, TEXT)
-        .line_height(px(size + 4.))
+        .line_height(dp(size + 4.))
         .font_family("Reaver")
         .font_weight(FontWeight::BOLD)
 }
@@ -166,14 +169,14 @@ fn styled_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
         BadgeTone::KeyPlayer => (0xd8c5a3, 0x322d26, 0x594e3d),
     };
     text(label, 10., fg)
-        .line_height(px(12.))
+        .line_height(dp(12.))
         .font_weight(FontWeight::SEMIBOLD)
-        .px(px(5.))
-        .py(px(1.5))
+        .px(dp(5.))
+        .py(dp(1.5))
         .bg(rgb(bg))
         .border_1()
         .border_color(rgb(border))
-        .rounded(px(RADIUS_XS))
+        .rounded(dp(RADIUS_XS))
         .flex_none()
 }
 
@@ -188,7 +191,7 @@ fn award_badge(award: Award) -> Div {
 fn icon(name: &'static str, size: f32, color: u32) -> Svg {
     svg()
         .path(name)
-        .size(px(size))
+        .size(dp(size))
         .text_color(rgb(color))
         .flex_none()
 }
@@ -204,11 +207,11 @@ fn button(id: &'static str, kind: ButtonKind) -> Stateful<Div> {
         .id(id)
         .cursor_pointer()
         .justify_center()
-        .gap(px(8.))
-        .px(px(13.))
-        .h(px(34.))
+        .gap(dp(8.))
+        .px(dp(13.))
+        .h(dp(34.))
         .border_1()
-        .rounded(px(RADIUS_SM));
+        .rounded(dp(RADIUS_SM));
     match kind {
         ButtonKind::Primary => base
             .bg(rgb(GOLD_PRIMARY_BG))
@@ -224,7 +227,7 @@ fn button(id: &'static str, kind: ButtonKind) -> Stateful<Div> {
 }
 
 fn divider() -> Div {
-    div().w(px(1.)).h(px(22.)).bg(rgb(BORDER)).flex_none()
+    div().w(dp(1.)).h(dp(22.)).bg(rgb(BORDER)).flex_none()
 }
 
 fn duration(seconds: u32) -> String {
@@ -284,6 +287,9 @@ enum Detail {
 }
 
 pub struct Tracker {
+    scale: Scale,
+    settings_open: bool,
+    scale_save_error: bool,
     detail: Detail,
     local: Local,
     view: View,
@@ -305,11 +311,13 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let local = Local::discover();
+    pub fn new(local: Local, scale: Scale, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let mut tracker = Self {
+            scale,
+            settings_open: false,
+            scale_save_error: false,
             focus,
             local,
             view: View::History,
@@ -424,9 +432,22 @@ impl Tracker {
         cx.notify();
     }
 
-    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let modified = key.modifiers.control || key.modifiers.platform;
+        if key.key == "f11" && !key.modifiers.modified() {
+            if !event.is_held {
+                window.toggle_fullscreen();
+            }
+            return;
+        }
+        if self.settings_open {
+            if key.key == "escape" || key.key == "enter" {
+                self.settings_open = false;
+                cx.notify();
+            }
+            return;
+        }
         if let Some(entry) = &mut self.account {
             match key.key.as_str() {
                 "escape" if self.feed.is_some() => self.account = None,
@@ -474,7 +495,7 @@ impl Tracker {
                             self.detail = Detail::Scoreboard;
                         }
                         self.history_glide = None;
-                        self.reveal_history_row(index);
+                        self.reveal_history_row(index, window.rem_size());
                         self.reset_details();
                     }
                 }
@@ -488,20 +509,20 @@ impl Tracker {
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         row()
             .w_full()
-            .h(px(64.))
+            .h(dp(64.))
             .flex_none()
-            .px(px(20.))
+            .px(dp(20.))
             .bg(rgb(CHROME))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .gap(px(12.))
-            .child(artwork("eye.png").size(px(32.)))
+            .gap(dp(12.))
+            .child(artwork("eye.png").size(dp(32.)))
             .child(heading("Deadlock Lab", 24.).text_color(rgb(BRAND)))
             .when(self.feed.is_some(), |bar| {
                 bar.child(history::segments().children(
                     [(View::History, "History"), (View::Saved, "Saved")].map(|(view, name)| {
                         history::segment(name, self.view == view)
-                            .px(px(12.))
+                            .px(dp(12.))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.view = view;
                                 v.detail = Detail::Scoreboard;
@@ -562,14 +583,14 @@ impl Tracker {
                 .child(
                     row()
                         .min_w_0()
-                        .gap(px(8.))
-                        .mr(px(4.))
-                        .child(div().size(px(8.)).flex_none().rounded_full().bg(rgb(color)))
+                        .gap(dp(8.))
+                        .mr(dp(4.))
+                        .child(div().size(dp(8.)).flex_none().rounded_full().bg(rgb(color)))
                         .child(ellipsis(status, 13., MUTED)),
                 )
                 .child(
                     button("sync", ButtonKind::Secondary)
-                        .min_w(px(108.))
+                        .min_w(dp(108.))
                         .when(feed.refreshing, |b| b.opacity(0.7))
                         .child(icon("refresh.svg", 14., TEXT))
                         .child(
@@ -589,19 +610,19 @@ impl Tracker {
                             cx.notify();
                         })),
                 )
-                .child(divider().h(px(20.)).mx(px(4.)))
+                .child(divider().h(dp(20.)).mx(dp(4.)))
                 .child(
                     row()
                         .id("profile")
                         .cursor_pointer()
-                        .gap(px(8.))
-                        .h(px(34.))
-                        .px(px(8.))
-                        .rounded(px(RADIUS_SM))
+                        .gap(dp(8.))
+                        .h(dp(34.))
+                        .px(dp(8.))
+                        .rounded(dp(RADIUS_SM))
                         .hover(|s| s.bg(rgb(SURFACE_HOVER)))
                         .child(
                             div()
-                                .size(px(26.))
+                                .size(dp(26.))
                                 .flex_none()
                                 .flex()
                                 .items_center()
@@ -614,7 +635,7 @@ impl Tracker {
                         )
                         .child(
                             ellipsis(name, 14., TEXT)
-                                .max_w(px(148.))
+                                .max_w(dp(148.))
                                 .font_weight(FontWeight::SEMIBOLD),
                         )
                         .child(icon("chevron.svg", 14., MUTED))
@@ -625,6 +646,9 @@ impl Tracker {
                             cx.notify();
                         })),
                 )
+            })
+            .when(self.account.is_none(), |bar| {
+                bar.child(self.settings_button(cx))
             })
     }
 
@@ -643,10 +667,10 @@ impl Tracker {
                 .items_center()
                 .child(
                     div()
-                        .w(px(1.))
-                        .h(px(16.))
+                        .w(dp(1.))
+                        .h(dp(16.))
                         .bg(rgba(0xe8d4ab99))
-                        .mr(px(4.))
+                        .mr(dp(4.))
                         .flex_none(),
                 )
                 .child(ellipsis("Friend code or SteamID64", 15., MUTED))
@@ -674,10 +698,10 @@ impl Tracker {
             })
             .child(
                 column()
-                    .w(px(460.))
-                    .p(px(24.))
-                    .gap(px(18.))
-                    .rounded(px(RADIUS_LG))
+                    .w(dp(460.))
+                    .p(dp(24.))
+                    .gap(dp(18.))
+                    .rounded(dp(RADIUS_LG))
                     .bg(rgb(PANEL))
                     .border_1()
                     .border_color(rgb(BORDER_STRONG))
@@ -685,34 +709,36 @@ impl Tracker {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         column()
-                            .gap(px(6.))
+                            .gap(dp(6.))
                             .child(
                                 row()
-                                    .gap(px(12.))
-                                    .child(artwork("eye.png").size(px(32.)))
-                                    .child(heading("Steam account", 24.)),
+                                    .gap(dp(12.))
+                                    .child(artwork("eye.png").size(dp(32.)))
+                                    .child(heading("Steam account", 24.))
+                                    .child(div().flex_1())
+                                    .child(self.settings_button(cx)),
                             )
                             .child(text(message, 14., MUTED)),
                     )
                     .child(
                         column()
-                            .gap(px(6.))
+                            .gap(dp(6.))
                             .child(
                                 row()
-                                    .h(px(48.))
-                                    .gap(px(8.))
+                                    .h(dp(48.))
+                                    .gap(dp(8.))
                                     .bg(rgb(BG))
-                                    .pl(px(10.))
-                                    .pr(px(8.))
-                                    .rounded(px(RADIUS_SM))
+                                    .pl(dp(10.))
+                                    .pr(dp(8.))
+                                    .rounded(dp(RADIUS_SM))
                                     .border_1()
                                     .border_color(rgb(if entry.invalid { LOSS } else { GOLD }))
                                     .child(input_content)
                                     .child(
                                         button("paste", ButtonKind::Secondary)
-                                            .h(px(32.))
-                                            .px(px(12.))
-                                            .rounded(px(RADIUS_XS))
+                                            .h(dp(32.))
+                                            .px(dp(12.))
+                                            .rounded(dp(RADIUS_XS))
                                             .child(
                                                 text("Paste", 13., TEXT)
                                                     .font_weight(FontWeight::SEMIBOLD),
@@ -734,9 +760,9 @@ impl Tracker {
                                 .id("use-local")
                                 .cursor_pointer()
                                 .justify_between()
-                                .px(px(12.))
-                                .py(px(9.))
-                                .rounded(px(RADIUS_SM))
+                                .px(dp(12.))
+                                .py(dp(9.))
+                                .rounded(dp(RADIUS_SM))
                                 .bg(rgb(GOLD_SURFACE))
                                 .border_1()
                                 .border_color(rgb(GOLD_BORDER))
@@ -760,7 +786,7 @@ impl Tracker {
                     .child(
                         row()
                             .justify_end()
-                            .gap(px(8.))
+                            .gap(dp(8.))
                             .when(self.feed.is_some(), |r| {
                                 r.child(
                                     button("cancel", ButtonKind::Secondary)
@@ -795,14 +821,14 @@ impl Render for Tracker {
             window,
         );
         Glide::advance(&mut self.details_glide, &self.details_scroll, window);
-        let viewport = window.viewport_size();
+        let viewport = self.scale.apply(window);
         let compact = viewport.width < px(COMPACT_WIDTH);
         column()
             .size_full()
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
             .font_family("Radiance")
-            .text_size(px(15.))
+            .text_size(dp(15.))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .child(self.toolbar(cx))
@@ -821,6 +847,7 @@ impl Render for Tracker {
             .when(
                 self.feed.is_some()
                     && self.account.is_none()
+                    && !self.settings_open
                     && !self.saved.dialog_open()
                     && self.view == View::History,
                 |root| root.child(self.scroll_overlay(cx)),
@@ -828,8 +855,14 @@ impl Render for Tracker {
             .when(self.saved.dialog_open(), |root| {
                 root.child(self.note_dialog(cx))
             })
-            .when_some(self.account.as_ref(), |root, entry| {
-                root.child(self.account_dialog(entry, cx))
+            .map(|root| {
+                if self.settings_open {
+                    root.child(self.settings_dialog(window, cx))
+                } else if let Some(entry) = &self.account {
+                    root.child(self.account_dialog(entry, cx))
+                } else {
+                    root
+                }
             })
     }
 }

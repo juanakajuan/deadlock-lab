@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 fn panel() -> Div {
     column()
         .min_w_0()
-        .rounded(px(RADIUS_MD))
+        .rounded(dp(RADIUS_MD))
         .border_1()
         .border_color(rgb(BORDER))
         .bg(rgb(PANEL))
@@ -18,7 +18,7 @@ fn panel() -> Div {
 
 fn title(name: &'static str, context: String, compact: bool) -> Div {
     row()
-        .gap(px(12.))
+        .gap(dp(12.))
         .justify_between()
         .child(heading(name, if compact { 20. } else { 22. }).flex_none())
         .child(ellipsis(context, 13., MUTED))
@@ -47,11 +47,11 @@ fn record_card(
     let size = if compact { 21. } else { 25. };
     panel()
         .flex_1()
-        .p(px(if compact { 11. } else { 15. }))
-        .gap(px(5.))
+        .p(dp(if compact { 11. } else { 15. }))
+        .gap(dp(5.))
         .child(
             row()
-                .gap(px(6.))
+                .gap(dp(6.))
                 .child(icon(icon_name, 14., GOLD))
                 .child(label(name))
                 .when(reported < games.len(), |r| {
@@ -73,11 +73,11 @@ fn record_card(
         .when_some(record, |card, (_, game)| {
             card.child(
                 row()
-                    .gap(px(6.))
+                    .gap(dp(6.))
                     .child(
                         portrait(game.me.hero, true)
-                            .size(px(24.))
-                            .rounded(px(RADIUS_XS)),
+                            .size(dp(24.))
+                            .rounded(dp(RADIUS_XS)),
                     )
                     .child(
                         column()
@@ -97,7 +97,7 @@ fn hero_line(cells: [Div; 7], compact: bool) -> Div {
     let widths = [0.27, 0.075, 0.085, 0.195, 0.115, 0.115, 0.145];
     row()
         .w_full()
-        .px(px(if compact { 10. } else { 14. }))
+        .px(dp(if compact { 10. } else { 14. }))
         .children(
             cells
                 .into_iter()
@@ -125,11 +125,11 @@ fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) ->
     let name = row()
         .flex_1()
         .min_w_0()
-        .gap(px(7.))
+        .gap(dp(7.))
         .child(
             portrait(hero.hero, true)
-                .size(px(if compact { 30. } else { 34. }))
-                .rounded(px(RADIUS_XS)),
+                .size(dp(if compact { 30. } else { 34. }))
+                .rounded(dp(RADIUS_XS)),
         )
         .child(
             column()
@@ -138,7 +138,7 @@ fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) ->
                 .child(ellipsis(hero_name(hero.hero), size, TEXT).font_weight(FontWeight::SEMIBOLD))
                 .child(
                     row()
-                        .gap(px(6.))
+                        .gap(dp(6.))
                         .child(text(
                             format!("{}W {}L", hero.wins, n - hero.wins),
                             12.,
@@ -149,7 +149,7 @@ fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) ->
                         }),
                 ),
         );
-    let form = row().gap(px(2.)).children(hero.recent().map(|win| {
+    let form = row().gap(dp(2.)).children(hero.recent().map(|win| {
         let (letter, fg, bg) = if win {
             ("W", WIN, WIN_BG)
         } else {
@@ -157,10 +157,10 @@ fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) ->
         };
         text(letter, 10., fg)
             .font_weight(FontWeight::SEMIBOLD)
-            .w(px(if compact { 13. } else { 14. }))
+            .w(dp(if compact { 13. } else { 14. }))
             .text_center()
             .bg(rgb(bg))
-            .rounded(px(3.))
+            .rounded(dp(3.))
     }));
     hero_line(
         [
@@ -174,7 +174,7 @@ fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) ->
         ],
         compact,
     )
-    .py(px(8.))
+    .py(dp(8.))
     .border_t_1()
     .border_color(rgb(BORDER_SUBTLE))
 }
@@ -183,13 +183,13 @@ pub(super) fn dashboard(games: &[Game], mode: Option<GameMode>, compact: bool) -
     let games: Vec<_> = scored(games, mode).collect();
     let scope = mode.map_or_else(|| "All modes".into(), mode_label);
     let noun = if games.len() == 1 { "game" } else { "games" };
-    let view = column().w_full().flex_none().gap(px(12.)).child(title(
+    let view = column().w_full().flex_none().gap(dp(12.)).child(title(
         "Personal records",
         format!("{scope}  ·  {} scored {noun} loaded", games.len()),
         compact,
     ));
     if games.is_empty() {
-        return view.child(panel().p(px(18.)).child(body(
+        return view.child(panel().p(dp(18.)).child(body(
             "No scored games loaded. Records and hero statistics appear after a win or loss.",
             14.,
             MUTED,
@@ -223,13 +223,13 @@ pub(super) fn dashboard(games: &[Game], mode: Option<GameMode>, compact: bool) -
         "Best and worst by win rate  ·  5+ games per hero"
     };
     let note = "Latest game on the right. MVP/Key counts either award. ≥ marks a minimum when award data is incomplete.";
-    view.child(div().flex().gap(px(9.)).children(cards))
-        .child(title("Hero statistics", ranking.into(), compact).mt(px(6.)))
+    view.child(div().flex().gap(dp(9.)).children(cards))
+        .child(title("Hero statistics", ranking.into(), compact).mt(dp(6.)))
         .child(
             panel()
                 .child(
                     hero_line(header.map(label), compact)
-                        .py(px(9.))
+                        .py(dp(9.))
                         .bg(rgb(SURFACE)),
                 )
                 .children(rows),
@@ -259,7 +259,7 @@ pub(super) fn comparison(games: &[Game], game: &Game, compact: bool) -> Div {
         game.game_mode().label(),
         prior.len()
     );
-    let view = column().w_full().flex_none().gap(px(10.)).child(title(
+    let view = column().w_full().flex_none().gap(dp(10.)).child(title(
         "Personal comparison",
         scope,
         compact,
@@ -284,8 +284,8 @@ pub(super) fn comparison(games: &[Game], game: &Game, compact: bool) -> Div {
     let sparse = averages.iter().any(|&(_, count)| count != prior.len());
     let size = if compact { 13. } else { 14. };
     let labels = column()
-        .gap(px(6.))
-        .w(px(80.))
+        .gap(dp(6.))
+        .w(dp(80.))
         .flex_none()
         .child(div().h(line_height_for(12.)))
         .child(text("This game", size, TEXT))
@@ -306,7 +306,7 @@ pub(super) fn comparison(games: &[Game], game: &Game, compact: bool) -> Div {
                 .flex_1()
                 .min_w_0()
                 .items_end()
-                .gap(px(6.))
+                .gap(dp(6.))
                 .child(label(name))
                 .child(
                     text(value.unwrap_or_else(|| "—".into()), size, TEXT)
@@ -318,7 +318,7 @@ pub(super) fn comparison(games: &[Game], game: &Game, compact: bool) -> Div {
         });
     view.child(
         panel()
-            .p(px(if compact { 12. } else { 16. }))
+            .p(dp(if compact { 12. } else { 16. }))
             .child(row().child(labels).children(columns)),
     )
 }

@@ -35,9 +35,9 @@ fn advantage(moments: &[Moment], seconds: u32, compact: bool) -> Div {
     let panel = column()
         .w_full()
         .flex_none()
-        .p(px(if compact { 14. } else { 20. }))
-        .gap(px(12.))
-        .rounded(px(RADIUS_MD))
+        .p(dp(if compact { 14. } else { 20. }))
+        .gap(dp(12.))
+        .rounded(dp(RADIUS_MD))
         .bg(rgb(PANEL))
         .border_1()
         .border_color(rgb(BORDER));
@@ -60,14 +60,14 @@ fn advantage(moments: &[Moment], seconds: u32, compact: bool) -> Div {
     let half = if compact { 44. } else { 54. };
     let plot = div()
         .relative()
-        .h(px(half * 2.))
-        .mx(px(6.))
+        .h(dp(half * 2.))
+        .mx(dp(6.))
         .child(
             div()
                 .absolute()
-                .top(px(half))
+                .top(dp(half))
                 .w_full()
-                .h(px(1.))
+                .h(dp(1.))
                 .bg(rgb(BORDER_STRONG)),
         )
         .children(samples.iter().map(|&(at, lead)| {
@@ -80,11 +80,11 @@ fn advantage(moments: &[Moment], seconds: u32, compact: bool) -> Div {
             div()
                 .absolute()
                 .left(relative(at as f32 / seconds.max(1) as f32))
-                .ml(px(-5.))
-                .top(px(top))
-                .w(px(10.))
-                .h(px(height))
-                .rounded(px(2.))
+                .ml(dp(-5.))
+                .top(dp(top))
+                .w(dp(10.))
+                .h(dp(height))
+                .rounded(dp(2.))
                 .bg(rgb(color))
         }));
     let legend = |team| {
@@ -105,12 +105,12 @@ fn advantage(moments: &[Moment], seconds: u32, compact: bool) -> Div {
         )
         .child(
             row()
-                .gap(px(16.))
+                .gap(dp(16.))
                 .child(
                     column()
-                        .w(px(64.))
+                        .w(dp(64.))
                         .justify_between()
-                        .h(px(half * 2.))
+                        .h(dp(half * 2.))
                         .child(legend(Team::Amber))
                         .child(legend(Team::Sapphire)),
                 )
@@ -118,7 +118,7 @@ fn advantage(moments: &[Moment], seconds: u32, compact: bool) -> Div {
         )
         .child(
             row()
-                .pl(px(80.))
+                .pl(dp(80.))
                 .justify_between()
                 .child(label("0:00"))
                 .child(label(peak_label))
@@ -153,25 +153,25 @@ fn event_row(moment: &Moment, compact: bool) -> Div {
     row()
         .w_full()
         .flex_none()
-        .h(px(if compact { 34. } else { 38. }))
-        .px(px(if compact { 14. } else { 20. }))
+        .h(dp(if compact { 34. } else { 38. }))
+        .px(dp(if compact { 14. } else { 20. }))
         .border_t_1()
         .border_color(rgb(BORDER_SUBTLE))
         .when(
             matches!(moment.event, MatchEvent::Souls { changed: true, .. }),
             |r| r.bg(rgb(SURFACE)),
         )
-        .child(text(duration(moment.at), 14., TEXT_SECONDARY).w(px(64.)))
-        .child(label(kind).text_color(rgb(color)).w(px(120.)))
+        .child(text(duration(moment.at), 14., TEXT_SECONDARY).w(dp(64.)))
+        .child(label(kind).text_color(rgb(color)).w(dp(120.)))
         .child(ellipsis(description, 15., TEXT))
 }
 
 pub(super) fn timeline(game: &Game, compact: bool) -> Div {
-    let pane = column().w_full().flex_none().gap(px(14.));
+    let pane = column().w_full().flex_none().gap(dp(14.));
     let Some(moments) = game.timeline.as_deref().filter(|m| !m.is_empty()) else {
         return pane
             .items_center()
-            .py(px(48.))
+            .py(dp(48.))
             .child(heading("Timeline unavailable", 20.))
             .child(body(
                 "No event data is available for this match.",
@@ -184,15 +184,15 @@ pub(super) fn timeline(game: &Game, compact: bool) -> Div {
             column()
                 .w_full()
                 .flex_none()
-                .rounded(px(RADIUS_MD))
+                .rounded(dp(RADIUS_MD))
                 .overflow_hidden()
                 .border_1()
                 .border_color(rgb(BORDER))
                 .bg(rgb(PANEL))
                 .child(
                     row()
-                        .px(px(if compact { 14. } else { 20. }))
-                        .h(px(42.))
+                        .px(dp(if compact { 14. } else { 20. }))
+                        .h(dp(42.))
                         .child(heading("Match events", 17.)),
                 )
                 .children(moments.iter().map(|moment| event_row(moment, compact))),

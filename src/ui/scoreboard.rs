@@ -107,7 +107,7 @@ impl Stat {
                 }
             }
         };
-        row().justify_end().flex_none().w(px(width))
+        row().justify_end().flex_none().w(dp(width))
     }
 }
 
@@ -180,13 +180,13 @@ fn metric(
     compact: bool,
 ) -> Div {
     column()
-        .gap(px(4.))
+        .gap(dp(4.))
         .child(
             row()
-                .gap(px(5.))
+                .gap(dp(5.))
                 .child(
                     div()
-                        .size(px(16.))
+                        .size(dp(16.))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -216,30 +216,30 @@ impl Tracker {
         let meta = row()
             .w_full()
             .min_w_0()
-            .gap(px(10.))
+            .gap(dp(10.))
             .child(
                 text(mode_label(game.game_mode()), 14., TEXT_SECONDARY)
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_none(),
             )
-            .child(divider().h(px(12.)))
+            .child(divider().h(dp(12.)))
             .child(
                 row()
                     .flex_none()
-                    .gap(px(5.))
+                    .gap(dp(5.))
                     .child(icon("clock.svg", 14., MUTED))
                     .child(text(duration(game.duration), 14., TEXT)),
             )
-            .child(divider().h(px(12.)))
+            .child(divider().h(dp(12.)))
             .child(ellipsis(when, 14., MUTED));
         let copy = row()
             .id("copy")
-            .gap(px(6.))
+            .gap(dp(6.))
             .cursor_pointer()
-            .px(px(6.))
-            .ml(px(-6.))
-            .py(px(3.))
-            .rounded(px(RADIUS_XS))
+            .px(dp(6.))
+            .ml(dp(-6.))
+            .py(dp(3.))
+            .rounded(dp(RADIUS_XS))
             .hover(|s| s.bg(rgb(SURFACE_CONTROL_HOVER)))
             .child(
                 label(if copied {
@@ -256,9 +256,9 @@ impl Tracker {
                 cx.notify();
             }));
         let metrics = row()
-            .gap(px(if compact { 12. } else { 22. }))
+            .gap(dp(if compact { 12. } else { 22. }))
             .child(metric("kill.svg", 14., "K / D / A", game.kda(), compact))
-            .child(divider().h(px(32.)).bg(rgb(BORDER_STRONG)))
+            .child(divider().h(dp(32.)).bg(rgb(BORDER_STRONG)))
             .child(metric(
                 "souls.svg",
                 13.,
@@ -266,7 +266,7 @@ impl Tracker {
                 number(Some(me.souls)),
                 compact,
             ))
-            .child(divider().h(px(32.)).bg(rgb(BORDER_STRONG)))
+            .child(divider().h(dp(32.)).bg(rgb(BORDER_STRONG)))
             .child(metric(
                 "playerdmg.svg",
                 15.,
@@ -274,7 +274,7 @@ impl Tracker {
                 number(me.damage),
                 compact,
             ))
-            .child(divider().h(px(32.)).bg(rgb(BORDER_STRONG)))
+            .child(divider().h(dp(32.)).bg(rgb(BORDER_STRONG)))
             .child(metric(
                 "heart.svg",
                 15.,
@@ -285,10 +285,10 @@ impl Tracker {
         column()
             .relative()
             .w_full()
-            .h(px(192.))
+            .h(dp(192.))
             .flex_none()
             .overflow_hidden()
-            .rounded(px(RADIUS_MD))
+            .rounded(dp(RADIUS_MD))
             .bg(rgb(BANNER_BG))
             .border_1()
             .border_color(rgb(BORDER))
@@ -298,31 +298,31 @@ impl Tracker {
                     .absolute()
                     .right_0()
                     .top_0()
-                    .w(px(626.))
-                    .h(px(192.)),
+                    .w(dp(626.))
+                    .h(dp(192.)),
             )
             .child(
                 portrait(me.hero, false)
                     .absolute()
-                    .right(px(if compact { 16. } else { 48. }))
-                    .top(px(if compact { 4. } else { -4. }))
-                    .w(px(width))
-                    .h(px(width * 380. / 280.)),
+                    .right(dp(if compact { 16. } else { 48. }))
+                    .top(dp(if compact { 4. } else { -4. }))
+                    .w(dp(width))
+                    .h(dp(width * 380. / 280.)),
             )
             .child(
                 column()
                     .size_full()
-                    .px(px(pad))
-                    .py(px(18.))
+                    .px(dp(pad))
+                    .py(dp(18.))
                     .items_start()
                     .child(
                         column()
                             .w_full()
-                            .pr(px(if compact { 164. } else { 248. }))
-                            .gap(px(6.))
+                            .pr(dp(if compact { 164. } else { 248. }))
+                            .gap(dp(6.))
                             .child(
                                 row()
-                                    .gap(px(10.))
+                                    .gap(dp(10.))
                                     .child(copy)
                                     .when_some(me.award, |r, award| r.child(award_badge(award)))
                                     .child(self.bookmark_controls(game, cx)),
@@ -332,16 +332,16 @@ impl Tracker {
                                     .w_full()
                                     .min_w_0()
                                     .items_end()
-                                    .gap(px(14.))
+                                    .gap(dp(14.))
                                     .child(
                                         heading(game.outcome(), 40.).text_color(rgb(game.tint())),
                                     )
-                                    .child(divider().h(px(24.)).mb(px(4.)).bg(rgb(BORDER_STRONG)))
+                                    .child(divider().h(dp(24.)).mb(dp(4.)).bg(rgb(BORDER_STRONG)))
                                     .child(
                                         ellipsis(hero_name(me.hero), 24., TEXT)
-                                            .line_height(px(28.))
-                                            .h(px(28.))
-                                            .mb(px(3.))
+                                            .line_height(dp(28.))
+                                            .h(dp(28.))
+                                            .mb(dp(3.))
                                             .font_family("Reaver")
                                             .font_weight(FontWeight::BOLD),
                                     ),
@@ -375,22 +375,22 @@ impl Tracker {
         row()
             .w_full()
             .flex_none()
-            .h(px(40.))
+            .h(dp(40.))
             .bg(rgb(bg))
-            .px(px(if compact { 14. } else { 20. }))
+            .px(dp(if compact { 14. } else { 20. }))
             .child(
                 row()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(10.))
-                    .child(artwork(badge).size(px(23.)).object_fit(ObjectFit::Contain))
+                    .gap(dp(10.))
+                    .child(artwork(badge).size(dp(23.)).object_fit(ObjectFit::Contain))
                     .child(heading(name, if compact { 15. } else { 17. }).text_color(rgb(color)))
                     .when(winner, |r| r.child(icon("crown.svg", 18., GOLD))),
             )
             .child(
                 text("Hero", 13., MUTED)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .w(px(hero_col(compact)))
+                    .w(dp(hero_col(compact)))
                     .flex_none(),
             )
             .children(self.sort.columns().iter().map(|&(stat, name)| {
@@ -399,12 +399,12 @@ impl Tracker {
                 stat.cell(compact).child(
                     row()
                         .id((name, team as usize))
-                        .h(px(28.))
-                        .px(px(6.))
-                        .mr(px(-6.))
-                        .rounded(px(RADIUS_XS))
+                        .h(dp(28.))
+                        .px(dp(6.))
+                        .mr(dp(-6.))
+                        .rounded(dp(RADIUS_XS))
                         .cursor_pointer()
-                        .gap(px(3.))
+                        .gap(dp(3.))
                         .hover(|s| s.bg(rgba(0xffffff10)))
                         .when(active, |r| {
                             r.child(text(
@@ -449,11 +449,11 @@ impl Tracker {
                 .cloned()
                 .unwrap_or_else(|| format!("#{}", p.account));
             let player = row()
-                .pr(px(10.))
+                .pr(dp(10.))
                 .flex_1()
                 .min_w_0()
-                .gap(px(if compact { 6. } else { 10. }))
-                .child(portrait(p.hero, true).size(px((height - 4.).min(38.))))
+                .gap(dp(if compact { 6. } else { 10. }))
+                .child(portrait(p.hero, true).size(dp((height - 4.).min(38.))))
                 .child(
                     ellipsis(name, 15., if mine { GOLD } else { TEXT })
                         .font_weight(FontWeight::SEMIBOLD),
@@ -461,13 +461,13 @@ impl Tracker {
                 .when(mine || p.award.is_some(), |r| {
                     let stacked = compact && mine && p.award == Some(Award::KeyPlayer);
                     let badges = if stacked {
-                        column().items_start().gap(px(2.))
+                        column().items_start().gap(dp(2.))
                     } else {
-                        row().gap(px(5.))
+                        row().gap(dp(5.))
                     };
                     let pill = |el: Div| {
                         if stacked {
-                            el.py(px(0.5)).line_height(px(11.))
+                            el.py(dp(0.5)).line_height(dp(11.))
                         } else {
                             el
                         }
@@ -485,10 +485,10 @@ impl Tracker {
                 .relative()
                 .w_full()
                 .flex_none()
-                .h(px(height))
+                .h(dp(height))
                 .border_t_1()
                 .border_color(rgb(BORDER_SUBTLE))
-                .px(px(if compact { 14. } else { 20. }))
+                .px(dp(if compact { 14. } else { 20. }))
                 .when(!mine, |r| r.hover(|s| s.bg(rgb(SURFACE_HOVER))))
                 .when(mine, |r| {
                     r.bg(rgb(GOLD_SURFACE))
@@ -499,15 +499,15 @@ impl Tracker {
                                 .left_0()
                                 .top_0()
                                 .h_full()
-                                .w(px(3.))
+                                .w(dp(3.))
                                 .bg(rgb(GOLD)),
                         )
                 })
                 .child(player)
                 .child(
                     ellipsis(hero_name(p.hero), 14., MUTED)
-                        .w(px(hero_col(compact)))
-                        .pr(px(6.))
+                        .w(dp(hero_col(compact)))
+                        .pr(dp(6.))
                         .flex_none(),
                 )
                 .children(self.sort.columns().iter().map(|&(stat, _)| {
@@ -525,10 +525,10 @@ impl Tracker {
                     if stat == Stat::Damage
                         && let Some(n) = value
                     {
-                        cell = cell.gap(px(8.)).child(
+                        cell = cell.gap(dp(8.)).child(
                             div()
-                                .w(px(if compact { 22. } else { 58. }))
-                                .h(px(4.))
+                                .w(dp(if compact { 22. } else { 58. }))
+                                .h(dp(4.))
                                 .bg(rgba(0xffffff1a))
                                 .rounded_full()
                                 .child(
@@ -543,7 +543,7 @@ impl Tracker {
                     cell.child(
                         text(number(value), 15., color)
                             .text_right()
-                            .when(stat == Stat::Damage, |v| v.w(px(62.)))
+                            .when(stat == Stat::Damage, |v| v.w(dp(62.)))
                             .when(mine || stat == self.sort.stat, |v| {
                                 v.font_weight(FontWeight::SEMIBOLD)
                             }),
@@ -554,7 +554,7 @@ impl Tracker {
             .w_full()
             .flex_none()
             .bg(rgb(PANEL))
-            .rounded(px(RADIUS_MD))
+            .rounded(dp(RADIUS_MD))
             .overflow_hidden()
             .border_1()
             .border_color(rgb(BORDER))
@@ -580,7 +580,7 @@ impl Tracker {
                 .filter(|(tab, _)| self.view == View::History || *tab != Detail::Heroes)
                 .map(|(tab, name)| {
                     history::segment(name, self.detail == tab)
-                        .px(px(14.))
+                        .px(dp(14.))
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.detail = tab;
                             v.filters.focus = search::Focus::None;
@@ -595,9 +595,9 @@ impl Tracker {
             .h_full()
             .child(
                 row()
-                    .h(px(48.))
+                    .h(dp(48.))
                     .flex_none()
-                    .px(px(if viewport.width < px(COMPACT_WIDTH) {
+                    .px(dp(if viewport.width < px(COMPACT_WIDTH) {
                         16.
                     } else {
                         24.
@@ -622,8 +622,8 @@ impl Tracker {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .px(px(if compact { 16. } else { 24. }))
-            .pb(px(20.));
+            .px(dp(if compact { 16. } else { 24. }))
+            .pb(dp(20.));
         if self.detail == Detail::Heroes {
             return pane.child(analytics::dashboard(
                 &feed.book.games,
@@ -649,10 +649,10 @@ impl Tracker {
             return pane
                 .items_center()
                 .justify_center()
-                .gap(px(14.))
-                .child(artwork("eye.png").size(px(55.)).opacity(0.65))
+                .gap(dp(14.))
+                .child(artwork("eye.png").size(dp(55.)).opacity(0.65))
                 .child(heading(title, 22.).text_color(rgb(if offline { LOSS } else { TEXT })))
-                .child(body(hint, 14., MUTED).max_w(px(420.)).text_center())
+                .child(body(hint, 14., MUTED).max_w(dp(420.)).text_center())
                 .when(offline, |c| {
                     c.child(
                         button("retry-history", ButtonKind::Secondary)
@@ -668,13 +668,13 @@ impl Tracker {
         match self.detail {
             Detail::Compare => {
                 return pane
-                    .child(analytics::comparison(&feed.book.games, game, compact).mt(px(18.)));
+                    .child(analytics::comparison(&feed.book.games, game, compact).mt(dp(18.)));
             }
             Detail::Timeline => {
                 if game.timeline.is_none() && feed.loading.contains(&game.id) {
-                    return pane.child(body("Loading timeline…", 14., MUTED).mt(px(20.)));
+                    return pane.child(body("Loading timeline…", 14., MUTED).mt(dp(20.)));
                 }
-                return pane.child(timeline::timeline(game, compact).mt(px(18.)));
+                return pane.child(timeline::timeline(game, compact).mt(dp(18.)));
             }
             _ => {}
         }
@@ -686,7 +686,7 @@ impl Tracker {
                         14.,
                         MUTED,
                     )
-                    .mt(px(20.)),
+                    .mt(dp(20.)),
                 );
             }
             let loading = feed.loading.contains(&game.id);
@@ -711,10 +711,10 @@ impl Tracker {
                     .items_center()
                     .justify_center()
                     .flex_1()
-                    .gap(px(12.))
+                    .gap(dp(12.))
                     .child(heading(title, 22.).text_color(rgb(if offline { LOSS } else { TEXT })))
                     .when_some(hint, |c, hint| {
-                        c.child(body(hint, 14., MUTED).max_w(px(420.)).text_center())
+                        c.child(body(hint, 14., MUTED).max_w(dp(420.)).text_center())
                     })
                     .when(offline, |c| {
                         c.child(
@@ -742,10 +742,10 @@ impl Tracker {
             row()
                 .w_full()
                 .justify_between()
-                .h(px(60.))
+                .h(dp(60.))
                 .flex_none()
                 .child(
-                    row().gap(px(14.)).child(heading("Scoreboard", 22.)).child(
+                    row().gap(dp(14.)).child(heading("Scoreboard", 22.)).child(
                         history::segments().children(
                             [
                                 ("Combat", COMBAT.as_slice()),
@@ -754,7 +754,7 @@ impl Tracker {
                             .map(|(label, columns)| {
                                 let active = self.sort.columns() == columns;
                                 history::segment(label, active)
-                                    .px(px(10.))
+                                    .px(dp(10.))
                                     .on_click(cx.listener(move |v, _, _, cx| {
                                         if !active {
                                             v.sort.toggle(columns[0].0);
@@ -767,14 +767,14 @@ impl Tracker {
                 )
                 .child(
                     row()
-                        .gap(px(10.))
-                        .child(label("TEAM KILLS").mr(px(4.)))
+                        .gap(dp(10.))
+                        .child(label("TEAM KILLS").mr(dp(4.)))
                         .child(
                             row()
-                                .gap(px(6.))
+                                .gap(dp(6.))
                                 .child(
                                     artwork("amber.png")
-                                        .size(px(18.))
+                                        .size(dp(18.))
                                         .object_fit(ObjectFit::Contain),
                                 )
                                 .child(
@@ -785,21 +785,21 @@ impl Tracker {
                         .child(heading(":", 17.).text_color(rgb(MUTED)))
                         .child(
                             row()
-                                .gap(px(6.))
+                                .gap(dp(6.))
                                 .child(
                                     heading(kills(Team::Sapphire).to_string(), 19.)
                                         .text_color(rgb(SAPPHIRE)),
                                 )
                                 .child(
                                     artwork("sapphire.png")
-                                        .size(px(18.))
+                                        .size(dp(18.))
                                         .object_fit(ObjectFit::Contain),
                                 ),
                         ),
                 ),
         )
         .child(self.scoreboard(feed, game, Team::Amber, compact, height, cx))
-        .child(div().flex_none().h(px(13.)))
+        .child(div().flex_none().h(dp(13.)))
         .child(self.scoreboard(feed, game, Team::Sapphire, compact, height, cx))
     }
 }
