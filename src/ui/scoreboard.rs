@@ -31,7 +31,7 @@ const MORE: [(Stat, &str); 5] = [
     (Stat::LastHits, "Last hits"),
     (Stat::Denies, "Denies"),
     (Stat::DamageTaken, "Taken"),
-    (Stat::BossDamage, "Boss dmg"),
+    (Stat::BossDamage, "Obj dmg"),
 ];
 
 const fn hero_col(compact: bool) -> f32 {

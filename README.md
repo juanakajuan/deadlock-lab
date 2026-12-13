@@ -1,6 +1,6 @@
 # Deadlock Lab
 
-A Rust and GPUI desktop tracker for finished Deadlock matches. Browse your last 100 published games, filter wins and losses, and sort both teams by kills, deaths, assists, souls, damage, or healing. Choose **More stats** to sort by level, last hits, denies, player damage taken, or boss damage. The win rate uses your last 20 wins and losses in the selected mode, excluding penalties and unscored games. The crown marks the winning team, not the team with more kills.
+A Rust and GPUI desktop tracker for finished Deadlock matches. Browse your last 100 published games, filter wins and losses, and sort both teams by kills, deaths, assists, souls, damage, or healing. Choose **More stats** to sort by level, last hits, denies, player damage taken, or objective damage. The win rate uses your last 20 wins and losses in the selected mode, excluding penalties and unscored games. The crown marks the winning team, not the team with more kills.
 
 ## Run
 
