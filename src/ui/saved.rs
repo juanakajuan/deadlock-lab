@@ -20,6 +20,11 @@ pub(super) struct Saved {
     save_error: bool,
 }
 
+pub(super) struct Position {
+    selected: Option<u64>,
+    offset: Point<Pixels>,
+}
+
 enum Dialog {
     Edit(Game, Draft),
     Remove(u64),
@@ -171,6 +176,26 @@ impl Saved {
 
     fn find(&self, id: u64) -> Option<&Bookmark> {
         self.entries.iter().find(|b| b.game.id == id)
+    }
+
+    pub(super) fn position(&self) -> Position {
+        Position {
+            selected: self.entries.get(self.selected).map(|entry| entry.game.id),
+            offset: self.scroll.0.borrow().base_handle.offset(),
+        }
+    }
+
+    pub(super) fn restore(&mut self, position: Position) {
+        if let Some(id) = position.selected
+            && let Some(index) = self.entries.iter().position(|entry| entry.game.id == id)
+        {
+            self.selected = index;
+            self.scroll
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(position.offset);
+        }
     }
 
     fn select(&mut self, index: usize) {
@@ -636,6 +661,19 @@ mod tests {
             "me": me, "roster": [me], "details_checked": true
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn returning_to_saved_finds_the_match_after_another_bookmark() {
+        with_local(|local| {
+            let mut saved = Saved::load(local, 7);
+            assert!(saved.save(local, game(7, 1), String::new()));
+            let position = saved.position();
+            assert!(saved.save(local, game(7, 2), String::new()));
+            let mut reloaded = Saved::load(local, 7);
+            reloaded.restore(position);
+            assert_eq!(reloaded.entries[reloaded.selected].game.id, 1);
+        });
     }
 
     #[test]

@@ -140,7 +140,7 @@ fn event_row(moment: &Moment, compact: bool) -> Div {
                 color,
             )
         }
-        MatchEvent::Purchase(name) => ("YOU BOUGHT", name.clone(), GOLD),
+        MatchEvent::Purchase(name) => ("PURCHASE", name.clone(), GOLD),
         MatchEvent::Destroyed { owner, objective } => {
             let (team, color) = team_style(*owner);
             ("DESTROYED", format!("{team} {objective}"), color)

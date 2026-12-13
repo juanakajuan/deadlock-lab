@@ -353,7 +353,7 @@ impl Tracker {
             )
     }
 
-    fn team_header(&self, team: Team, winner: bool, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn team_header(&self, team: Team, winner: bool, compact: bool, cx: &Context<Self>) -> Div {
         let (badge, name, color, bg) = match team {
             Team::Amber => (
                 "amber.png",
@@ -441,7 +441,9 @@ impl Tracker {
             .max(1);
         let tint = if team == Team::Amber { AMBER } else { SAPPHIRE };
         let rows = players.into_iter().map(|p| {
-            let mine = p.account == feed.account;
+            let account = p.account;
+            let mine = account == feed.account;
+            let show_you = mine && self.visits.is_empty();
             let name = feed
                 .book
                 .names
@@ -456,10 +458,21 @@ impl Tracker {
                 .child(portrait(p.hero, true).size(dp((height - 4.).min(38.))))
                 .child(
                     ellipsis(name, 15., if mine { GOLD } else { TEXT })
-                        .font_weight(FontWeight::SEMIBOLD),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .map(|name| {
+                            if mine || account == 0 {
+                                name.into_any_element()
+                            } else {
+                                name.id(("player", u64::from(account)))
+                                    .cursor_pointer()
+                                    .hover(|s| s.text_color(rgb(GOLD)).underline())
+                                    .on_click(cx.listener(move |v, _, _, cx| v.visit(account, cx)))
+                                    .into_any_element()
+                            }
+                        }),
                 )
-                .when(mine || p.award.is_some(), |r| {
-                    let stacked = compact && mine && p.award == Some(Award::KeyPlayer);
+                .when(show_you || p.award.is_some(), |r| {
+                    let stacked = compact && show_you && p.award == Some(Award::KeyPlayer);
                     let badges = if stacked {
                         column().items_start().gap(dp(2.))
                     } else {
@@ -475,7 +488,7 @@ impl Tracker {
                     r.child(
                         badges
                             .flex_none()
-                            .when(mine, |b| {
+                            .when(show_you, |b| {
                                 b.child(pill(styled_badge("YOU", BadgeTone::Identity)))
                             })
                             .when_some(p.award, |b, award| b.child(pill(award_badge(award)))),
@@ -634,11 +647,16 @@ impl Tracker {
         let Some(game) = game else {
             let offline = !feed.refreshing && feed.offline;
             let (title, hint) = if feed.refreshing {
-                ("Loading match history", "Requesting your recent games…")
+                ("Loading match history", "Requesting recent games…")
             } else if offline {
                 (
                     "History unavailable",
                     "Check your connection or try Refresh.",
+                )
+            } else if !self.visits.is_empty() {
+                (
+                    "No matches available",
+                    "No recent matches were found for this player.",
                 )
             } else {
                 (

@@ -286,7 +286,19 @@ enum Detail {
     Heroes,
 }
 
+struct ReturnPoint {
+    account: u32,
+    selected: Option<u64>,
+    view: View,
+    saved: saved::Position,
+    filters: HistoryFilters,
+    sort: Sort,
+    history_offset: Point<Pixels>,
+    details_offset: Point<Pixels>,
+}
+
 pub struct Tracker {
+    visits: Vec<ReturnPoint>,
     scale: Scale,
     settings_open: bool,
     scale_save_error: bool,
@@ -315,6 +327,7 @@ impl Tracker {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let mut tracker = Self {
+            visits: Vec::new(),
             scale,
             settings_open: false,
             scale_save_error: false,
@@ -346,7 +359,11 @@ impl Tracker {
     }
 
     fn connect(&mut self, id: u32, cx: &mut Context<Self>) {
-        let (feed, rx) = Feed::connect(id, &self.local);
+        let (feed, rx) = if self.visits.is_empty() {
+            Feed::connect(id, &self.local)
+        } else {
+            Feed::visit(id, &self.local)
+        };
         self.view = View::History;
         self.saved = saved::Saved::load(&self.local, id);
         self.saved.complete(&self.local, &feed.book.games);
@@ -388,6 +405,49 @@ impl Tracker {
         }));
     }
 
+    fn visit(&mut self, account: u32, cx: &mut Context<Self>) {
+        let Some(feed) = &self.feed else { return };
+        self.visits.push(ReturnPoint {
+            account: feed.account,
+            selected: feed.selected,
+            view: self.view,
+            saved: self.saved.position(),
+            filters: std::mem::take(&mut self.filters),
+            sort: std::mem::take(&mut self.sort),
+            history_offset: self.history_scroll.0.borrow().base_handle.offset(),
+            details_offset: self.details_scroll.offset(),
+        });
+        self.connect(account, cx);
+        cx.notify();
+    }
+
+    fn back(&mut self, cx: &mut Context<Self>) {
+        let Some(previous) = self.visits.pop() else {
+            return;
+        };
+        self.connect(previous.account, cx);
+        self.view = previous.view;
+        self.filters = previous.filters;
+        self.sort = previous.sort;
+        self.saved.restore(previous.saved);
+        if let Some(feed) = &mut self.feed
+            && let Some(id) = previous.selected
+            && feed.book.games.iter().any(|game| game.id == id)
+        {
+            feed.select(id);
+        }
+        if self.view == View::History {
+            self.align_selection();
+        }
+        self.history_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(previous.history_offset);
+        self.details_scroll.set_offset(previous.details_offset);
+        cx.notify();
+    }
+
     fn reset_account(&mut self) {
         self.detail = Detail::Scoreboard;
         self.filters = HistoryFilters::default();
@@ -424,6 +484,7 @@ impl Tracker {
         if let Some(entry) = &mut self.account {
             if let Some(id) = account_id(&entry.input) {
                 self.account_save_error = self.local.save("account", &id).is_err();
+                self.visits.clear();
                 self.connect(id, cx);
             } else {
                 entry.invalid = true;
@@ -517,7 +578,18 @@ impl Tracker {
             .border_color(rgb(BORDER))
             .gap(dp(12.))
             .child(artwork("eye.png").size(dp(32.)))
-            .child(heading("Deadlock Lab", 24.).text_color(rgb(BRAND)))
+            .map(|bar| {
+                if self.visits.is_empty() {
+                    bar.child(heading("Deadlock Lab", 24.).text_color(rgb(BRAND)))
+                } else {
+                    bar.child(
+                        button("back", ButtonKind::Secondary)
+                            .flex_none()
+                            .child(text("← Back", 14., TEXT))
+                            .on_click(cx.listener(|v, _, _, cx| v.back(cx))),
+                    )
+                }
+            })
             .when(self.feed.is_some(), |bar| {
                 bar.child(history::segments().children(
                     [(View::History, "History"), (View::Saved, "Saved")].map(|(view, name)| {
@@ -656,8 +728,8 @@ impl Tracker {
         let message: SharedString = match self.feed.as_ref() {
             None => "Track your finished matches".into(),
             Some(f) => match f.book.names.get(&f.account) {
-                Some(name) => format!("Tracking {name} ({})", f.account).into(),
-                None => format!("Tracking account {}", f.account).into(),
+                Some(name) => format!("Viewing {name} ({})", f.account).into(),
+                None => format!("Viewing account {}", f.account).into(),
             },
         };
         let input_content = if entry.input.is_empty() {

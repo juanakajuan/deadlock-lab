@@ -193,13 +193,25 @@ pub struct Feed {
 
 impl Feed {
     pub fn connect(account: u32, local: &Local) -> (Self, Receiver<Event>) {
-        let (tx, rx) = async_channel::unbounded();
         let path = local
             .log
             .clone()
             .filter(|_| local.detected.is_none_or(|id| account == id));
+        Self::start(account, local, path, local.ingest_path(account))
+    }
+
+    pub fn visit(account: u32, local: &Local) -> (Self, Receiver<Event>) {
+        Self::start(account, local, None, None)
+    }
+
+    fn start(
+        account: u32,
+        local: &Local,
+        path: Option<PathBuf>,
+        helper: Option<PathBuf>,
+    ) -> (Self, Receiver<Event>) {
+        let (tx, rx) = async_channel::unbounded();
         let out = tx.clone();
-        let helper = local.ingest_path(account);
         thread::spawn(move || monitor(path, helper, out));
         let cached = local.load::<Library>(&format!("{account}.json"));
         let cache_unreadable = cached.is_err();

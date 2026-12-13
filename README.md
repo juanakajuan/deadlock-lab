@@ -67,6 +67,7 @@ If you already use Deadlock API Ingest, the tracker also checks `$XDG_DATA_HOME/
 ## Controls and storage
 
 - **Up / Down** selects a match. **Ctrl+R** refreshes. Click the match number to copy it.
+- Click another player's name on the scoreboard to see their match history. Select **Back** to return to the previous match. Your saved account stays the same. Local game log checks pause until you return.
 - Click a scoreboard column twice to reverse the order. A dash means the provider did not return that statistic.
 - **Cache unreadable** means the app has paused local match saves to protect the existing file. Restore access or move the affected account’s JSON file to a backup location, then restart the app.
 - Set `DEADLOCK_ACCOUNT` to override account selection at startup.
