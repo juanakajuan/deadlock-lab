@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Drive Deadlock Lab's Linux GPUI desktop window to verify account validation, match history, scoreboard sorting and match ID copying after UI changes. Capture screenshots and action logs.
+description: Drive Deadlock Lab's Linux GPUI desktop window to verify account validation, history filters, scoreboard sorting, match ID copying, review tabs and saved notes after UI changes. Capture screenshots and action logs.
 ---
 
 # Verify Deadlock Lab
