@@ -122,7 +122,10 @@ impl Tracker {
 
     fn history_has_list(&self) -> bool {
         self.feed.as_ref().is_some_and(|feed| {
-            !visible_indices(&feed.book.games, self.filter, self.mode_filter).is_empty()
+            self.filters
+                .visible_indices(&feed.book.games)
+                .next()
+                .is_some()
         })
     }
 

@@ -1,13 +1,14 @@
 use super::*;
-use chrono::Local;
+use chrono::{DateTime, Local, NaiveDate};
 use std::ops::Range;
 
 const ROW_HEIGHT: Pixels = px(74.);
 const ROW_GAP: Pixels = px(7.);
 const LIST_TOP_PADDING: Pixels = px(12.);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Filter {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Filter {
+    #[default]
     All,
     Wins,
     Losses,
@@ -23,17 +24,102 @@ impl Filter {
     }
 }
 
-pub(super) fn visible_indices(
-    games: &[Game],
-    filter: Filter,
+#[derive(Default)]
+pub(super) struct HistoryFilters {
+    result: Filter,
     mode: Option<GameMode>,
-) -> Vec<usize> {
-    games
-        .iter()
-        .enumerate()
-        .filter(|(_, game)| filter.includes(game) && mode.is_none_or(|m| game.game_mode() == m))
-        .map(|(i, _)| i)
-        .collect()
+    pub(super) hero: Option<u32>,
+    pub(super) query: String,
+    pub(super) focus: search::Focus,
+}
+
+impl HistoryFilters {
+    fn in_scope(&self, game: &Game) -> bool {
+        self.mode.is_none_or(|mode| game.game_mode() == mode)
+            && self.hero.is_none_or(|hero| game.me.hero == hero)
+    }
+
+    pub(super) fn visible_indices(&self, games: &[Game]) -> impl Iterator<Item = usize> {
+        let query = self
+            .query
+            .trim()
+            .trim_start_matches('#')
+            .trim_start()
+            .to_ascii_lowercase();
+        let by_id = query.bytes().all(|b| b.is_ascii_digit());
+        games.iter().enumerate().filter_map(move |(i, game)| {
+            if !self.in_scope(game) || !self.result.includes(game) {
+                return None;
+            }
+            let matches = if query.is_empty() {
+                true
+            } else if by_id {
+                game.id.to_string().contains(&query)
+            } else {
+                hero_name(game.me.hero)
+                    .to_ascii_lowercase()
+                    .contains(&query)
+            };
+            matches.then_some(i)
+        })
+    }
+
+    fn recent<'a>(&self, games: &'a [Game]) -> Vec<&'a Game> {
+        games
+            .iter()
+            .filter(|game| self.in_scope(game))
+            .filter(|game| matches!(game.result(), Outcome::Win | Outcome::Loss))
+            .take(20)
+            .collect()
+    }
+
+    fn toggle_hero(&mut self, hero: u32) {
+        self.hero = (self.hero != Some(hero)).then_some(hero);
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Session {
+    wins: usize,
+    losses: usize,
+    seconds: u64,
+    mvps: usize,
+}
+
+impl Session {
+    fn today(games: &[Game], date: NaiveDate) -> Self {
+        let mut session = Self::default();
+        for game in games {
+            let Some(start) = DateTime::from_timestamp(game.start, 0) else {
+                continue;
+            };
+            if start.with_timezone(&Local).date_naive() != date {
+                continue;
+            }
+            session.wins += usize::from(game.result() == Outcome::Win);
+            session.losses += usize::from(game.result() == Outcome::Loss);
+            session.seconds += u64::from(game.duration);
+            session.mvps += usize::from(game.me.award == Some(Award::Mvp));
+        }
+        session
+    }
+
+    fn summary(&self) -> Div {
+        let minutes = self.seconds / 60;
+        let playtime = if minutes < 60 {
+            format!("{minutes}m")
+        } else {
+            format!("{}h {:02}m", minutes / 60, minutes % 60)
+        };
+        row()
+            .gap(px(7.))
+            .child(text("Today", 13., MUTED))
+            .child(text(format!("{}W", self.wins), 13., WIN).font_weight(FontWeight::SEMIBOLD))
+            .child(text(format!("{}L", self.losses), 13., LOSS).font_weight(FontWeight::SEMIBOLD))
+            .child(div().flex_1())
+            .child(text(playtime, 13., TEXT))
+            .child(text(format!("{} MVP", self.mvps), 13., GOLD))
+    }
 }
 
 fn mode_options(games: &[Game]) -> impl Iterator<Item = Option<GameMode>> {
@@ -101,53 +187,70 @@ fn top_heroes(games: &[Game], mode: Option<GameMode>, limit: usize) -> Vec<HeroS
     summaries
 }
 
-fn top_heroes_panel(heroes: &[HeroSummary]) -> Div {
-    column()
-        .gap(px(6.))
-        .child(label("TOP HEROES"))
-        .child(column().gap(px(4.)).children(heroes.iter().map(|&hero| {
-            let rate_color = if hero.wins * 2 >= hero.games {
-                WIN
-            } else {
-                LOSS
-            };
-            row()
-                .w_full()
-                .min_w_0()
-                .h(px(30.))
-                .px(px(8.))
-                .gap(px(8.))
-                .rounded(px(RADIUS_SM))
-                .bg(rgb(BG))
-                .border_1()
-                .border_color(rgb(BORDER_SUBTLE))
-                .child(
-                    portrait(hero.hero, true)
-                        .size(px(22.))
-                        .rounded(px(RADIUS_XS))
-                        .object_fit(ObjectFit::Contain),
-                )
-                .child(
-                    ellipsis(hero_name(hero.hero), 13., TEXT)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .flex_1(),
-                )
-                .child(
-                    text(
-                        format!("{}–{}", hero.wins, hero.games - hero.wins),
-                        12.,
-                        MUTED,
+fn top_heroes_panel(
+    heroes: &[HeroSummary],
+    selected: Option<u32>,
+    short: bool,
+    cx: &Context<Tracker>,
+) -> Div {
+    column().gap(px(6.)).child(label("TOP HEROES")).child(
+        column()
+            .when(short, |c| c.flex_row())
+            .gap(px(4.))
+            .children(heroes.iter().map(|&hero| {
+                let active = selected == Some(hero.hero);
+                let rate_color = if hero.wins * 2 >= hero.games {
+                    WIN
+                } else {
+                    LOSS
+                };
+                row()
+                    .id(("top-hero", u64::from(hero.hero)))
+                    .cursor_pointer()
+                    .when(short, |r| r.flex_1().justify_center())
+                    .min_w_0()
+                    .h(px(30.))
+                    .px(px(if short { 4. } else { 8. }))
+                    .gap(px(if short { 4. } else { 8. }))
+                    .rounded(px(RADIUS_SM))
+                    .bg(rgb(if active { GOLD_SURFACE } else { BG }))
+                    .border_1()
+                    .border_color(rgb(if active { GOLD_BORDER } else { BORDER_SUBTLE }))
+                    .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.filters.toggle_hero(hero.hero);
+                        v.filters_changed(cx);
+                    }))
+                    .child(
+                        portrait(hero.hero, true)
+                            .size(px(22.))
+                            .rounded(px(RADIUS_XS))
+                            .object_fit(ObjectFit::Contain),
                     )
-                    .flex_none(),
-                )
-                .child(
-                    text(format!("{:.0}%", hero.win_rate()), 13., rate_color)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .w(px(34.))
-                        .text_right()
-                        .flex_none(),
-                )
-        })))
+                    .when(!short, |r| {
+                        r.child(
+                            ellipsis(hero_name(hero.hero), 13., TEXT)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .flex_1(),
+                        )
+                        .child(
+                            text(
+                                format!("{}–{}", hero.wins, hero.games - hero.wins),
+                                12.,
+                                MUTED,
+                            )
+                            .flex_none(),
+                        )
+                    })
+                    .child(
+                        text(format!("{:.0}%", hero.win_rate()), 13., rate_color)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .w(px(34.))
+                            .text_right()
+                            .flex_none(),
+                    )
+            })),
+    )
 }
 
 fn form(games: &[&Game]) -> Div {
@@ -204,17 +307,28 @@ pub(super) fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<
 }
 
 impl Tracker {
-    pub(super) fn align_selection(&mut self) {
-        let Some(feed) = &mut self.feed else { return };
-        let visible = visible_indices(&feed.book.games, self.filter, self.mode_filter);
-        if let Some(&first) = visible.first()
-            && !visible
-                .iter()
-                .any(|&i| Some(feed.book.games[i].id) == feed.selected)
+    pub(super) fn align_selection(&mut self) -> Option<usize> {
+        let feed = self.feed.as_mut()?;
+        let games = &feed.book.games;
+        let visible: Vec<_> = self.filters.visible_indices(games).collect();
+        if let Some(index) = visible
+            .iter()
+            .position(|&i| Some(games[i].id) == feed.selected)
         {
-            feed.select(feed.book.games[first].id);
-            self.reset_details();
+            return Some(index);
         }
+        feed.select(games[*visible.first()?].id);
+        self.reset_details();
+        Some(0)
+    }
+
+    pub(super) fn filters_changed(&mut self, cx: &mut Context<Self>) {
+        self.scroll_history_to_top();
+        if let Some(index) = self.align_selection() {
+            self.history_scroll
+                .scroll_to_item(index, ScrollStrategy::Center);
+        }
+        cx.notify();
     }
 
     pub(super) fn scroll_history_to_top(&mut self) {
@@ -226,9 +340,18 @@ impl Tracker {
             .set_offset(Point::default());
     }
 
-    pub(super) fn history(&self, feed: &Feed, compact: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn history(
+        &self,
+        feed: &Feed,
+        compact: bool,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let games = &feed.book.games;
-        let now = Local::now().timestamp();
+        let now = Local::now();
+        let session = Session::today(games, now.date_naive());
+        let now = now.timestamp();
+        let short = height < px(760.);
         let pad = if compact { 14. } else { 20. };
         let filter = segments().children(
             [
@@ -238,13 +361,11 @@ impl Tracker {
             ]
             .into_iter()
             .map(|(filter, title)| {
-                segment(title, filter == self.filter)
+                segment(title, filter == self.filters.result)
                     .px(px(if filter == Filter::All { 9. } else { 8. }))
                     .on_click(cx.listener(move |v, _, _, cx| {
-                        v.filter = filter;
-                        v.align_selection();
-                        v.scroll_history_to_top();
-                        cx.notify();
+                        v.filters.result = filter;
+                        v.filters_changed(cx);
                     }))
             }),
         );
@@ -255,26 +376,19 @@ impl Tracker {
             .when(wraps, |r| r.flex_wrap())
             .children(mode_list.into_iter().map(|mode| {
                 let title = mode.map(mode_label).unwrap_or_else(|| "All modes".into());
-                segment(title, mode == self.mode_filter)
+                segment(title, mode == self.filters.mode)
                     .px(mode_pad)
                     .flex_shrink_0()
                     .when(!wraps, |s| s.flex_grow())
                     .on_click(cx.listener(move |v, _, _, cx| {
-                        v.mode_filter = mode;
-                        v.align_selection();
-                        v.scroll_history_to_top();
-                        cx.notify();
+                        v.filters.mode = mode;
+                        v.filters_changed(cx);
                     }))
             }));
-        let mode_games: Vec<&Game> = games
-            .iter()
-            .filter(|g| self.mode_filter.is_none_or(|m| g.game_mode() == m))
-            .filter(|g| matches!(g.result(), Outcome::Win | Outcome::Loss))
-            .take(20)
-            .collect();
-        let heroes = top_heroes(games, self.mode_filter, 3);
-        let indices = visible_indices(games, self.filter, self.mode_filter);
-        let empty = indices.is_empty() && !games.is_empty();
+        let recent = self.filters.recent(games);
+        let heroes = top_heroes(games, self.filters.mode, 3);
+        let indices: Vec<_> = self.filters.visible_indices(games).collect();
+        let empty = indices.is_empty() && (!games.is_empty() || !self.filters.query.is_empty());
         let content = if empty {
             column()
                 .flex_1()
@@ -282,17 +396,23 @@ impl Tracker {
                 .justify_center()
                 .px(px(pad))
                 .gap(px(12.))
-                .child(text("No matches in this filter.", 14., MUTED))
+                .child(text(
+                    if self.filters.query.trim().is_empty() {
+                        "No matches for these filters."
+                    } else {
+                        "No matches for this search."
+                    },
+                    14.,
+                    MUTED,
+                ))
                 .child(
                     button("clear-filters", ButtonKind::Secondary)
                         .h(px(30.))
                         .px(px(12.))
                         .child(text("Clear filters", 13., TEXT).font_weight(FontWeight::SEMIBOLD))
                         .on_click(cx.listener(|v, _, _, cx| {
-                            v.filter = Filter::All;
-                            v.mode_filter = None;
-                            v.scroll_history_to_top();
-                            cx.notify();
+                            v.filters = HistoryFilters::default();
+                            v.filters_changed(cx);
                         })),
                 )
                 .into_any_element()
@@ -334,10 +454,10 @@ impl Tracker {
             .border_color(rgb(BORDER))
             .child(
                 column()
-                    .gap(px(14.))
+                    .gap(px(if short { 7. } else { 10. }))
                     .px(px(pad))
-                    .pt(px(20.))
-                    .pb(px(14.))
+                    .pt(px(if short { 10. } else { 16. }))
+                    .pb(px(10.))
                     .border_b_1()
                     .border_color(rgb(BORDER_SUBTLE))
                     .flex_none()
@@ -348,9 +468,13 @@ impl Tracker {
                             .child(heading("Match history", 22.))
                             .child(filter),
                     )
+                    .when(!games.is_empty(), |c| c.child(session.summary()))
                     .child(modes)
-                    .when(!mode_games.is_empty(), |c| c.child(form(&mode_games)))
-                    .when(!heroes.is_empty(), |c| c.child(top_heroes_panel(&heroes))),
+                    .child(self.search_controls(games, cx))
+                    .when(!recent.is_empty(), |c| c.child(form(&recent)))
+                    .when(!heroes.is_empty(), |c| {
+                        c.child(top_heroes_panel(&heroes, self.filters.hero, short, cx))
+                    }),
             )
             .child(content)
     }
@@ -468,8 +592,19 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, HeroSummary, mode_options, top_heroes, visible_indices};
-    use crate::model::{Game, GameMode, Outcome, Player, Team};
+    use super::{Filter, HeroSummary, HistoryFilters, Session, mode_options, top_heroes};
+    use crate::model::{Award, Game, GameMode, Outcome, Player, Team};
+    use chrono::{Local, TimeZone};
+
+    fn visible_indices(games: &[Game], result: Filter, mode: Option<GameMode>) -> Vec<usize> {
+        HistoryFilters {
+            result,
+            mode,
+            ..Default::default()
+        }
+        .visible_indices(games)
+        .collect()
+    }
 
     fn game(mode: u32, match_mode: Option<u32>, winner: Team) -> Game {
         Game {
@@ -621,6 +756,93 @@ mod tests {
         g.me.hero = hero;
         g.me.outcome = outcome;
         g
+    }
+
+    #[test]
+    fn hero_toggle_and_search_narrow_the_same_mode_and_result() {
+        let mut games = [
+            hero_game(4, 1, Some(4), Team::Amber, None),
+            hero_game(4, 1, Some(4), Team::Amber, None),
+            hero_game(4, 1, None, Team::Amber, None),
+            hero_game(4, 1, Some(4), Team::Sapphire, None),
+            hero_game(6, 1, Some(4), Team::Amber, None),
+        ];
+        games[0].id = 987654;
+        let mut filters = HistoryFilters {
+            result: Filter::Wins,
+            mode: Some(GameMode::Ranked),
+            ..Default::default()
+        };
+        filters.toggle_hero(4);
+        assert!(filters.visible_indices(&games).eq([0, 1]));
+        filters.query = "  dy GEI  ".into();
+        assert!(filters.visible_indices(&games).eq([0, 1]));
+        filters.query = "#876".into();
+        assert!(filters.visible_indices(&games).eq([0]));
+        filters.query = "987654".into();
+        assert!(filters.visible_indices(&games).eq([0]));
+        filters.query = "abrams".into();
+        assert!(filters.visible_indices(&games).next().is_none());
+        filters.toggle_hero(4);
+        assert!(filters.visible_indices(&games).eq([4]));
+        assert!(HistoryFilters::default().visible_indices(&games).eq(0..5));
+    }
+
+    #[test]
+    fn recent_twenty_uses_mode_and_hero_but_not_result_or_search() {
+        let mut games = vec![
+            hero_game(4, 1, Some(4), Team::Amber, Some(Outcome::NotScored)),
+            hero_game(6, 1, Some(4), Team::Amber, None),
+            hero_game(4, 4, None, Team::Amber, None),
+            hero_game(4, 1, Some(4), Team::Sapphire, None),
+        ];
+        games.extend((0..21).map(|_| hero_game(4, 1, Some(4), Team::Amber, None)));
+        let filters = HistoryFilters {
+            result: Filter::Wins,
+            mode: Some(GameMode::Ranked),
+            hero: Some(4),
+            query: "no matches".into(),
+            ..Default::default()
+        };
+        let recent = filters.recent(&games);
+        assert_eq!(recent.len(), 20);
+        assert_eq!(recent[0].result(), Outcome::Loss);
+        assert!(recent[1..].iter().all(|g| g.result() == Outcome::Win));
+    }
+
+    #[test]
+    fn today_uses_local_start_date_and_counts_only_scored_results_and_mvp_awards() {
+        let midnight = Local
+            .with_ymd_and_hms(2025, 2, 12, 0, 0, 0)
+            .single()
+            .unwrap();
+        let mut win = game(1, None, Team::Amber);
+        win.start = midnight.timestamp();
+        win.duration = 1200;
+        win.me.award = Some(Award::Mvp);
+        let mut yesterday = win.clone();
+        yesterday.start -= 1;
+        let mut loss = hero_game(6, 4, None, Team::Sapphire, None);
+        loss.start = midnight.timestamp() + 3600;
+        loss.duration = 2400;
+        loss.me.award = Some(Award::KeyPlayer);
+        let mut unscored = game(1, None, Team::Amber);
+        unscored.me.outcome = Some(Outcome::Penalized);
+        unscored.start = midnight.timestamp() + 7200;
+        unscored.duration = 60;
+        assert_eq!(
+            Session::today(&[win, yesterday, loss, unscored], midnight.date_naive()),
+            Session {
+                wins: 1,
+                losses: 1,
+                seconds: 3660,
+                mvps: 1
+            }
+        );
+        assert_eq!(
+            Session::today(&[], midnight.date_naive()),
+            Session::default()
+        );
     }
 
     #[test]

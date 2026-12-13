@@ -1,6 +1,7 @@
 mod history;
 mod scoreboard;
 mod scroll;
+mod search;
 
 use scroll::Glide;
 
@@ -18,7 +19,7 @@ use crate::{
     model::{Award, Game, GameMode, Outcome, Team},
 };
 
-use history::{Filter, visible_indices};
+use history::HistoryFilters;
 use scoreboard::Sort;
 
 const COMPACT_WIDTH: f32 = 1280.;
@@ -272,8 +273,7 @@ pub struct Tracker {
     focus: FocusHandle,
     account: Option<AccountEntry>,
     account_save_error: bool,
-    filter: Filter,
-    mode_filter: Option<GameMode>,
+    filters: HistoryFilters,
     sort: Sort,
     history_scroll: UniformListScrollHandle,
     details_scroll: ScrollHandle,
@@ -296,8 +296,7 @@ impl Tracker {
             subscription: None,
             account: None,
             account_save_error: false,
-            filter: Filter::All,
-            mode_filter: None,
+            filters: HistoryFilters::default(),
             sort: Sort::default(),
             copied: None,
             history_scroll: UniformListScrollHandle::new(),
@@ -352,8 +351,7 @@ impl Tracker {
     }
 
     fn reset_account(&mut self) {
-        self.filter = Filter::All;
-        self.mode_filter = None;
+        self.filters = HistoryFilters::default();
         self.scrollbar_drag = None;
         self.hovered_scrollbar = None;
         self.scroll_history_to_top();
@@ -420,7 +418,7 @@ impl Tracker {
                 "r" if modified => feed.refresh(),
                 "up" | "down" if !key.modifiers.modified() => {
                     let games = &feed.book.games;
-                    let indices = visible_indices(games, self.filter, self.mode_filter);
+                    let indices: Vec<_> = self.filters.visible_indices(games).collect();
                     if indices.is_empty() {
                         return;
                     }
@@ -440,7 +438,7 @@ impl Tracker {
                         self.reset_details();
                     }
                 }
-                _ => return,
+                _ => return self.search_key(key, cx),
             }
         }
         cx.notify();
@@ -755,7 +753,7 @@ impl Render for Tracker {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(self.history(feed, compact, cx))
+                        .child(self.history(feed, compact, viewport.height, cx))
                         .child(self.details(feed, viewport, cx)),
                 )
             })
