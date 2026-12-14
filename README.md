@@ -35,19 +35,15 @@ Use a current stable Rust toolchain. On Linux, GPUI needs a working Vulkan drive
 
 The app looks for the most recently used Deadlock account in your Steam installation. Click the account in the upper right to switch using a Steam friend code, SteamID64, or numeric Steam profile URL. No Steam login or API key is required.
 
-## Linux desktop icon
+## Install or update the Linux desktop app
 
-To show the eye icon in the task manager and add Deadlock Lab to the app menu, run these commands from the project root. They require Bash and `desktop-file-utils`.
+Complete the build setup above. Install Bash and `desktop-file-utils`. Run this command from the project root for the first install and after each change.
 
-```bash
-cargo build --locked
-binary=$(realpath "${CARGO_TARGET_DIR:-target}/debug/deadlock-lab")
-desktop-file-install --dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications" \
-  --set-key=Exec --set-value="\"${binary//%/%%}\"" \
-  --set-key=Icon --set-value="$PWD/assets/eye.png" deadlock-lab.desktop
+```sh
+./scripts/deploy.sh
 ```
 
-The launcher points to this checkout. Repeat the commands if you move it.
+The script builds the release version from your local files. It installs the app in `~/.local/bin` and adds **Deadlock Lab** to your application menu. If the app is open, close it and start it again from the menu to use the new version.
 
 ## Get post-game updates
 
