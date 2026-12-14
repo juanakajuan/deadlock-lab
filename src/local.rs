@@ -66,6 +66,7 @@ fn latest_account(dir: &Path) -> Option<u32> {
         .map(|(_, account)| account)
 }
 
+#[derive(Clone)]
 pub struct Local {
     pub log: Option<PathBuf>,
     pub detected: Option<u32>,

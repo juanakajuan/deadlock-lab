@@ -63,6 +63,7 @@ If you already use Deadlock API Ingest, the tracker also checks `$XDG_DATA_HOME/
 
 ## Controls and storage
 
+- When you close the window, the app saves its size and whether it was maximized. The next time you open the app, it restores these settings.
 - **Up / Down** selects a match. **Ctrl+R** refreshes. Click the match number to copy it.
 - Click another player's name on the scoreboard to see their match history. Select **Back** to return to the previous match. Your saved account stays the same. Local game log checks pause until you return.
 - Click a scoreboard column twice to reverse the order. A dash means the provider did not return that statistic.
