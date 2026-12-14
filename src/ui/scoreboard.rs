@@ -543,9 +543,8 @@ impl Tracker {
                 )
                 .when(show_you || p.award.is_some(), |r| {
                     r.child(
-                        column()
-                            .items_end()
-                            .gap(dp(1.))
+                        row()
+                            .gap(dp(4.))
                             .flex_none()
                             .when(show_you, |b| {
                                 b.child(styled_badge("YOU", BadgeTone::Identity))
