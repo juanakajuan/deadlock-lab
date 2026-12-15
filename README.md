@@ -2,11 +2,23 @@
 
 A Rust and GPUI desktop tracker for finished Deadlock matches. Browse your last 100 published games, filter wins and losses, and sort both teams by kills, deaths, assists, souls, player damage, objective damage, or healing. Choose **More stats** to sort by level, last hits, denies, or player damage taken. The win rate uses your last 20 wins and losses for the selected mode and hero, excluding penalties and unscored games. The crown marks the winning team, not the team with more kills.
 
+## Create a hero build
+
+1. Choose **Builds** in the toolbar or the Steam account dialog. You don't need an account to create builds.
+2. Choose a hero and name your build. The editor starts on **Dynamo**.
+3. Select **Early game**, **Mid game**, **Late game** or **Situational**. Click shop items to add them. Use **Ctrl+F** to search. Hover over an item in the shop or buy order to see its effects, stats and components.
+4. Use the arrows to reorder items or move them between stages. **×** removes an item. The core soul total credits components bought earlier and excludes situational picks.
+5. Choose **Save build** or press **Ctrl+S** to save locally. Open **My builds** to edit a saved build. To import the current draft, choose **Copy build code** and select **Paste Build** in Deadlock's Builds menu for that hero.
+
+Builds are shared across accounts on this device in `builds.json`. The app does not publish them. The clipboard code contains the hero, build name and ordered item groups, not your Steam account.
+
+The editor checks the [Deadlock API item catalog](https://api.deadlock-api.com/v1/assets/items) when you open Builds, at most once an hour after a successful update. **Refresh items** checks again. If the service is unreachable, the app uses the last successful download or the shop bundled by `scripts/assets.py`. Refresh the bundled assets and rebuild for new artwork. Hover stats describe the current catalog, not the patch of a past match.
+
 ## Review your matches
 
 - **Today** shows wins, losses, playtime and MVP awards for loaded matches that started today in local time. The session covers all modes, regardless of filters.
 - Click a **Top Heroes** row to filter by that hero. Click it again to clear the filter, or choose **All heroes**. Press **Ctrl+F** to search the last 100 matches by hero name or part of a match ID. Press **Escape** to clear the search. The last 20 summary follows the mode and hero, not search or win/loss filters.
-- **Scoreboard** marks the highest positive value in each combat column except deaths with a small sparkle. Tied players each get a sparkle. Hover over an item to see its name and cost. The orange, purple, and green bars show the value of equipped Weapon, Spirit, and Vitality items. All bars use the same scale for the match. Hover over the bars to see soul totals.
+- **Scoreboard** marks the highest positive value in each combat column except deaths with a small sparkle. Tied players each get a sparkle. Hover over an item to see its name, cost and available shop stats. The orange, purple, and green bars show the value of equipped Weapon, Spirit, and Vitality items. All bars use the same scale for the match. Hover over the bars to see soul totals.
 - **Compare** shows how a match differs from earlier scored games on the same hero in the same mode. A dash means data is missing. **Games used** shows how many earlier games contributed to each average.
 - **Hero stats** shows records and hero performance for scored games in the selected mode. A fraction on a record shows how many games reported that stat. Best and worst labels require at least five games per hero and different win rates.
 - **Timeline** shows team souls at times when every player has a sample. Lead changes reflect observations, not exact crossover times. The event list includes recognized item purchases, objective destructions and Mid Boss kills when reported. Items absent from the bundled upgrade list are omitted.

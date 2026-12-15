@@ -221,6 +221,42 @@ mod tests {
     }
 
     #[test]
+    fn custom_builds_survive_reopening_and_failed_saves_protect_existing_data() {
+        use crate::builds::Library;
+        let dir = tempfile::tempdir().unwrap();
+        let local = Local {
+            data: dir.path().into(),
+            detected: None,
+            log: None,
+        };
+        let mut library = Library::load(&local);
+        library.draft.name = "Dynamo".into();
+        library.draft.add(0, 968099481);
+        library.save(&local).unwrap();
+        library.open(None);
+        library.draft.name = "Fast".into();
+        library.draft.add(2, 7409189);
+        library.save(&local).unwrap();
+        let mut reopened = Library::load(&local);
+        reopened.open(Some(0));
+        assert_eq!(reopened.draft.stages[0], [968099481]);
+        reopened.draft.name = "Lane".into();
+        reopened.save(&local).unwrap();
+        assert!(library.delete(&local).is_err());
+        reopened.delete(&local).unwrap();
+        assert_eq!(Library::load(&local).entries, [library.draft]);
+        let file = dir.path().join("builds.json");
+        fs::write(&file, b"{").unwrap();
+        let mut broken = Library::load(&local);
+        assert!(broken.unreadable);
+        broken.draft.name = "Keep".into();
+        broken.draft.add(1, 123);
+        assert!(broken.save(&local).is_err());
+        assert!(broken.dirty());
+        assert_eq!(fs::read(file).unwrap(), b"{");
+    }
+
+    #[test]
     fn missing_and_unreadable_caches_are_distinct() {
         let dir = tempfile::tempdir().unwrap();
         let local = Local {

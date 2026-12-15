@@ -68,10 +68,26 @@ def item_icon(item):
             if error.code != 404:
                 raise
             continue
-        image.thumbnail((64, 64))
+        image.thumbnail((200, 200), Image.Resampling.LANCZOS)
         image.save(ROOT / "items" / f"{item['id']}.webp", quality=92)
         return
     raise ValueError(f"No icon for {item['name']}")
+
+
+def shop_snapshot(items):
+    fields = ("type", "id", "name", "cost", "class_name", "item_slot_type", "item_tier",
+              "shopable", "disabled", "description", "tooltip_sections", "component_items")
+    shop = []
+    for item in items:
+        if not item.get("shopable"):
+            continue
+        row = {key: item[key] for key in fields if key in item}
+        row["properties"] = {
+            key: {k: prop[k] for k in ("value", "prefix", "postfix", "label") if k in prop}
+            for key, prop in item["properties"].items() if prop.get("label")
+        }
+        shop.append(row)
+    return json.dumps(shop, ensure_ascii=False, separators=(",", ":"))
 
 
 def download():
@@ -80,6 +96,7 @@ def download():
     upgrades = {i["id"]: {"name": i["name"], "cost": i["cost"], "kind": i["item_slot_type"]}
                 for i in items}
     (ROOT / "upgrades.json").write_text(json.dumps(upgrades, indent=2, ensure_ascii=False) + "\n")
+    (ROOT / "shop.json").write_text(shop_snapshot(items))
     (ROOT / "items").mkdir()
     roster = [h for h in json.loads(fetch(API + "heroes")) if h["player_selectable"] or not h["in_development"]]
     with ThreadPoolExecutor(max_workers=8) as pool:

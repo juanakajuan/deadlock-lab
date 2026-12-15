@@ -174,22 +174,6 @@ impl Sort {
     }
 }
 
-fn number(value: Option<u32>) -> String {
-    match value {
-        None => "—".into(),
-        Some(n) if n >= 1_000_000 => {
-            format!(
-                "{},{:03},{:03}",
-                n / 1_000_000,
-                (n / 1_000) % 1_000,
-                n % 1_000
-            )
-        }
-        Some(n) if n >= 1_000 => format!("{},{:03}", n / 1_000, n % 1_000),
-        Some(n) => n.to_string(),
-    }
-}
-
 fn metric(
     symbol: &'static str,
     icon_size: f32,
@@ -630,7 +614,10 @@ impl Tracker {
                             }),
                     )
                 }))
-                .child(build::items(p, layout.items, height, layout.slots).ml(dp(6.)))
+                .child(
+                    build::items(p, layout.items, height, layout.slots, &self.builder.catalog)
+                        .ml(dp(6.)),
+                )
         });
         column()
             .w_full()

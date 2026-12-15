@@ -1,6 +1,8 @@
 mod analytics;
 mod build;
+mod builder;
 mod history;
+mod item;
 mod saved;
 mod scoreboard;
 mod scroll;
@@ -108,6 +110,22 @@ fn row() -> Div {
 
 fn column() -> Div {
     div().flex().flex_col()
+}
+
+fn number(value: Option<u32>) -> String {
+    match value {
+        None => "—".into(),
+        Some(n) if n >= 1_000_000 => {
+            format!(
+                "{},{:03},{:03}",
+                n / 1_000_000,
+                (n / 1_000) % 1_000,
+                n % 1_000
+            )
+        }
+        Some(n) if n >= 1_000 => format!("{},{:03}", n / 1_000, n % 1_000),
+        Some(n) => n.to_string(),
+    }
 }
 
 fn line_height_for(size: f32) -> Rems {
@@ -277,6 +295,7 @@ struct AccountEntry {
 enum View {
     History,
     Saved,
+    Builds,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -307,6 +326,7 @@ pub struct Tracker {
     local: Local,
     view: View,
     saved: saved::Saved,
+    builder: builder::Builder,
     feed: Option<Feed>,
     subscription: Option<Task<()>>,
     focus: FocusHandle,
@@ -333,6 +353,7 @@ impl Tracker {
             settings_open: false,
             scale_save_error: false,
             focus,
+            builder: builder::Builder::new(&local),
             local,
             view: View::History,
             detail: Detail::Scoreboard,
@@ -529,6 +550,8 @@ impl Tracker {
             }
         } else if self.saved.dialog_open() {
             self.note_key(key, cx);
+        } else if self.view == View::Builds {
+            self.build_key(key, cx);
         } else if let Some(feed) = &mut self.feed {
             match key.key.as_str() {
                 "r" if modified => feed.refresh(),
@@ -592,22 +615,43 @@ impl Tracker {
                 }
             })
             .when(self.feed.is_some(), |bar| {
-                bar.child(history::segments().children(
-                    [(View::History, "History"), (View::Saved, "Saved")].map(|(view, name)| {
-                        history::segment(name, self.view == view)
-                            .px(dp(12.))
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                v.view = view;
-                                v.detail = Detail::Scoreboard;
-                                v.filters.focus = search::Focus::None;
-                                if view == View::History {
-                                    v.align_selection();
-                                }
-                                v.reset_details();
-                                cx.notify();
-                            }))
-                    }),
-                ))
+                bar.child(
+                    history::segments().children(
+                        [
+                            (View::History, "History"),
+                            (View::Saved, "Saved"),
+                            (View::Builds, "Builds"),
+                        ]
+                        .map(|(view, name)| {
+                            history::segment(name, self.view == view)
+                                .px(dp(12.))
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    if view == View::Builds {
+                                        v.open_builds(cx);
+                                        return;
+                                    }
+                                    v.view = view;
+                                    v.detail = Detail::Scoreboard;
+                                    v.filters.focus = search::Focus::None;
+                                    if view == View::History {
+                                        v.align_selection();
+                                    }
+                                    v.reset_details();
+                                    cx.notify();
+                                }))
+                        }),
+                    ),
+                )
+            })
+            .when(self.feed.is_none() && self.account.is_none(), |bar| {
+                bar.child(
+                    button("track-account", ButtonKind::Secondary)
+                        .child(text("Track account", 14., TEXT))
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.account = Some(AccountEntry::default());
+                            cx.notify();
+                        })),
+                )
             })
             .child(div().flex_1())
             .when_some(self.feed.as_ref(), |bar, feed| {
@@ -860,6 +904,11 @@ impl Tracker {
                         row()
                             .justify_end()
                             .gap(dp(8.))
+                            .when(self.feed.is_none(), |r| {
+                                r.child(button("builds", ButtonKind::Secondary)
+                                    .child(text("Builds", 14., TEXT))
+                                    .on_click(cx.listener(|v, _, _, cx| v.open_builds(cx))))
+                            })
                             .when(self.feed.is_some(), |r| {
                                 r.child(
                                     button("cancel", ButtonKind::Secondary)
@@ -905,17 +954,20 @@ impl Render for Tracker {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .child(self.toolbar(cx))
-            .when_some(self.feed.as_ref(), |root, feed| {
-                root.child(match self.view {
-                    View::History => div()
+            .map(|root| {
+                let content = match (self.view, self.feed.as_ref()) {
+                    (View::Builds, _) => self.builds_view(viewport, cx),
+                    (_, None) => return root,
+                    (View::History, Some(feed)) => div()
                         .flex()
                         .flex_1()
                         .min_h_0()
                         .w_full()
                         .child(self.history(feed, compact, viewport.height, cx))
                         .child(self.details(feed, feed.game(), viewport, cx)),
-                    View::Saved => self.saved_view(feed, viewport, cx),
-                })
+                    (View::Saved, Some(feed)) => self.saved_view(feed, viewport, cx),
+                };
+                root.child(content)
             })
             .when(
                 self.feed.is_some()

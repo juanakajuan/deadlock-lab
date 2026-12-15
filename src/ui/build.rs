@@ -1,7 +1,12 @@
 use super::*;
-use crate::model::{ItemKind, Player, Upgrade, upgrade};
+use std::rc::Rc;
 
-const CATEGORIES: [(ItemKind, &str, u32); 3] = [
+use crate::{
+    model::{ItemKind, Player, upgrade},
+    shop::Catalog,
+};
+
+pub(super) const CATEGORIES: [(ItemKind, &str, u32); 3] = [
     (ItemKind::Weapon, "Weapon", 0xf3ae58),
     (ItemKind::Spirit, "Spirit", 0xc597ef),
     (ItemKind::Vitality, "Vitality", 0x97d876),
@@ -78,20 +83,13 @@ pub(super) fn bars(player: &Player, peak: u32) -> Div {
     )
 }
 
-fn item_tip(item: &Upgrade) -> BuildTip {
-    let (_, category, color) = CATEGORIES
-        .iter()
-        .find(|(kind, _, _)| *kind == item.kind)
-        .unwrap();
-    BuildTip {
-        lines: vec![
-            (item.name.into(), TEXT),
-            (format!("{category} · {} souls", item.cost), *color),
-        ],
-    }
-}
-
-pub(super) fn items(player: &Player, width: f32, height: f32, slots: usize) -> Div {
+pub(super) fn items(
+    player: &Player,
+    width: f32,
+    height: f32,
+    slots: usize,
+    catalog: &Rc<Catalog>,
+) -> Div {
     let area = column()
         .w(dp(width))
         .flex_none()
@@ -110,7 +108,7 @@ pub(super) fn items(player: &Player, width: f32, height: f32, slots: usize) -> D
         row()
             .gap(dp(2.))
             .children(chunk.iter().enumerate().filter_map(move |(index, &id)| {
-                let item = upgrade(id)?;
+                upgrade(id)?;
                 let slot = line * columns + index;
                 Some(
                     div()
@@ -121,7 +119,7 @@ pub(super) fn items(player: &Player, width: f32, height: f32, slots: usize) -> D
                         .overflow_hidden()
                         .child(artwork(format!("items/{id}.webp")).size_full())
                         .hover(|s| s.opacity(0.8))
-                        .tooltip(move |_, cx| cx.new(|_| item_tip(item)).into()),
+                        .tooltip(item::tooltip(catalog, id)),
                 )
             }))
     }))

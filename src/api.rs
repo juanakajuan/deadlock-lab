@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::model::{Award, Game, Outcome, Player, Profile, Team};
 
-fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
+pub(crate) fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
     Ok(ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
         .header("User-Agent", "DeadlockLab/0.1")
         .config()

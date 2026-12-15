@@ -1,9 +1,11 @@
 mod api;
+mod builds;
 mod feed;
 mod ingest;
 mod local;
 mod log;
 mod model;
+mod shop;
 mod ui;
 
 use std::borrow::Cow;
