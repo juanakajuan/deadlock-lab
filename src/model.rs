@@ -81,11 +81,16 @@ pub struct Upgrade {
     pub kind: ItemKind,
 }
 
+static UPGRADES: LazyLock<HashMap<u32, Upgrade>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../assets/upgrades.json")).expect("bundled upgrades")
+});
+
 pub fn upgrade(id: u32) -> Option<&'static Upgrade> {
-    static UPGRADES: LazyLock<HashMap<u32, Upgrade>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../assets/upgrades.json")).expect("bundled upgrades")
-    });
     UPGRADES.get(&id)
+}
+
+pub fn upgrade_ids() -> impl Iterator<Item = u32> {
+    UPGRADES.keys().copied()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

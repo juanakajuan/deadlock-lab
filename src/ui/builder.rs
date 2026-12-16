@@ -40,8 +40,8 @@ pub(super) struct Builder {
     focus: Focus,
     query: String,
     kind: Option<ItemKind>,
-    shop_scroll: ScrollHandle,
-    plan_scroll: ScrollHandle,
+    pub(super) shop_scroll: UniformListScrollHandle,
+    pub(super) plan_scroll: ScrollHandle,
     notice: Option<(&'static str, u32)>,
 }
 
@@ -55,10 +55,37 @@ impl Builder {
             focus: Focus::None,
             query: String::new(),
             kind: None,
-            shop_scroll: ScrollHandle::new(),
+            shop_scroll: UniformListScrollHandle::new(),
             plan_scroll: ScrollHandle::new(),
             notice: None,
         }
+    }
+
+    pub(super) fn menu_open(&self) -> bool {
+        matches!(
+            self.focus,
+            Focus::Heroes | Focus::Library | Focus::Confirm(_)
+        )
+    }
+
+    pub(super) fn shop_scroll_handle(&self) -> ScrollHandle {
+        self.shop_scroll.0.borrow().base_handle.clone()
+    }
+
+    pub(super) fn reset_shop_scroll(&self) {
+        self.shop_scroll
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(Point::default());
+    }
+
+    pub(super) fn plan_width(viewport: Size<Pixels>) -> f32 {
+        (f32::from(viewport.width) * 0.42).clamp(370., 730.)
+    }
+
+    pub(super) fn shop_width(viewport: Size<Pixels>) -> f32 {
+        f32::from(viewport.width) - Self::plan_width(viewport) - 2. * 16. - 14.
     }
 
     fn change(&mut self, change: Change, local: &Local) {
@@ -83,7 +110,7 @@ impl Builder {
         self.stage = 0;
         self.query.clear();
         self.kind = None;
-        self.shop_scroll.set_offset(Point::default());
+        self.reset_shop_scroll();
         self.plan_scroll.set_offset(Point::default());
     }
 
@@ -115,8 +142,7 @@ impl Tracker {
         self.view = View::Builds;
         self.builder.focus = Focus::None;
         self.filters.focus = search::Focus::None;
-        self.scrollbar_drag = None;
-        self.hovered_scrollbar = None;
+        self.clear_scroll_state(cx);
         if !matches!(self.builder.source, Source::Updated(time) if time.elapsed() < Duration::from_secs(3600))
         {
             self.refresh_items(cx);
@@ -156,11 +182,15 @@ impl Tracker {
         let modified = key.modifiers.control || key.modifiers.platform;
         match key.key.as_str() {
             "escape" => {
-                if b.focus == Focus::Search {
+                let clear = b.focus == Focus::Search;
+                if clear {
                     b.query.clear();
-                    b.shop_scroll.set_offset(Point::default());
+                    b.reset_shop_scroll();
                 }
                 b.focus = Focus::None;
+                if clear {
+                    self.clear_glide(scroll::Pane::Shop, cx);
+                }
                 return;
             }
             _ if matches!(b.focus, Focus::Confirm(_)) => return,
@@ -205,7 +235,8 @@ impl Tracker {
             }
         }
         if b.focus == Focus::Search {
-            b.shop_scroll.set_offset(Point::default());
+            b.reset_shop_scroll();
+            self.clear_glide(scroll::Pane::Shop, cx);
         } else {
             b.notice = None;
         }
@@ -267,7 +298,8 @@ impl Tracker {
                                 .child(text("×", 18., TEXT))
                                 .on_click(cx.listener(|v, _, _, cx| {
                                     v.builder.query.clear();
-                                    v.builder.shop_scroll.set_offset(Point::default());
+                                    v.builder.reset_shop_scroll();
+                                    v.clear_glide(scroll::Pane::Shop, cx);
                                     cx.notify();
                                 })),
                         )
@@ -307,7 +339,7 @@ impl Tracker {
                 rows.push((
                     i,
                     entry.hero,
-                    format!("{}  ·  {}", hero_name(entry.hero), entry.name),
+                    SharedString::from(format!("{}  ·  {}", hero_name(entry.hero), entry.name)),
                 ));
             }
         } else {
@@ -459,9 +491,7 @@ impl Tracker {
     }
 
     pub(super) fn builds_view(&self, viewport: Size<Pixels>, cx: &Context<Self>) -> Div {
-        let width = f32::from(viewport.width);
-        let plan_width = (width * 0.42).clamp(370., 730.);
-        let shop_width = width - plan_width - 2. * 16. - 14.;
+        let plan_width = Builder::plan_width(viewport);
         column()
             .flex_1()
             .min_h_0()
@@ -474,12 +504,8 @@ impl Tracker {
                     .flex_1()
                     .min_h_0()
                     .gap(dp(14.))
-                    .child(self.item_store(shop_width, cx))
-                    .child(
-                        self.build_plan(plan_width, cx)
-                            .w(dp(plan_width))
-                            .flex_none(),
-                    ),
+                    .child(self.panes.shop_cached())
+                    .child(self.panes.plan_cached(plan_width)),
             )
             .map(|view| match self.builder.focus {
                 Focus::Confirm(change) => view.child(self.confirm_change(change, cx)),

@@ -1,7 +1,7 @@
 use super::*;
 
 impl Tracker {
-    pub(super) fn build_plan(&self, width: f32, cx: &Context<Self>) -> Div {
+    pub(in crate::ui) fn build_plan(&self, width: f32, cx: &Context<Self>) -> Div {
         let b = &self.builder;
         let card_width = item::card_width(width - 2. * (1. + 12. + 1. + 10.));
         let draft = &b.library.draft;
@@ -139,7 +139,11 @@ impl Tracker {
                             })),
                     ),
             );
-        panel().child(heading).child(stages).child(footer)
+        panel()
+            .size_full()
+            .child(heading)
+            .child(stages)
+            .child(footer)
     }
 
     fn pick_card(

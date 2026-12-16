@@ -7,8 +7,12 @@ use std::rc::Rc;
 
 pub(super) const GAP: f32 = 10.;
 
+pub(super) fn grid_columns(space: f32) -> usize {
+    ((space + GAP) / (92. + GAP)).floor().max(1.) as usize
+}
+
 pub(super) fn card_width(space: f32) -> f32 {
-    let columns = ((space + GAP) / (92. + GAP)).floor().max(1.);
+    let columns = grid_columns(space) as f32;
     ((space + GAP) / columns - GAP).floor().min(108.)
 }
 
@@ -126,7 +130,7 @@ pub(super) fn card(catalog: &Rc<Catalog>, id: u32, width: f32) -> Stateful<Div> 
                 .map(|image| {
                     if old.is_some() {
                         image.child(
-                            artwork(format!("items/{id}.webp"))
+                            artwork(item_asset(id))
                                 .size_full()
                                 .rounded_t(dp(RADIUS_MD))
                                 .when(active, |img| img.rounded_full()),

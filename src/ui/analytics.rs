@@ -3,7 +3,7 @@ mod stats;
 mod tests;
 
 use super::*;
-use stats::{HeroStats, Metric, heroes, highlights, previous, scored};
+use stats::{Metric, heroes, highlights, previous, scored};
 use std::cmp::Ordering;
 
 fn panel() -> Div {
@@ -32,18 +32,92 @@ fn whole(value: f64) -> String {
     number
 }
 
-fn record_card(
-    games: &[&Game],
-    metric: Metric,
-    icon_name: &'static str,
+struct RecordEntry {
+    icon: &'static str,
     name: &'static str,
-    compact: bool,
-) -> Div {
-    let record = metric.record(games);
-    let reported = games
-        .iter()
-        .filter(|game| metric.value(game).is_some())
-        .count();
+    reported: usize,
+    best: Option<(String, u32, u64)>,
+}
+
+struct HeroRowData {
+    hero: u32,
+    games: usize,
+    wins: usize,
+    rate: f64,
+    kda: String,
+    souls: String,
+    award_rate: String,
+    recent: Vec<bool>,
+    highlight: Option<&'static str>,
+}
+
+pub(super) struct DashboardCache {
+    count: usize,
+    records: [RecordEntry; 4],
+    heroes: Vec<HeroRowData>,
+    has_highlights: bool,
+}
+
+impl DashboardCache {
+    fn build(games: &[Game], mode: Option<GameMode>) -> Self {
+        let games: Vec<_> = scored(games, mode).collect();
+        let specs = [
+            (Metric::Kills, "kill.svg", "Kills"),
+            (Metric::Damage, "playerdmg.svg", "Damage"),
+            (Metric::Healing, "heart.svg", "Healing"),
+            (Metric::SoulsPerMinute, "souls.svg", "Souls/min"),
+        ];
+        let records = specs.map(|(metric, icon, name)| {
+            let reported = games
+                .iter()
+                .filter(|game| metric.value(game).is_some())
+                .count();
+            let best = metric
+                .record(&games)
+                .map(|(value, game)| (whole(value), game.me.hero, game.id));
+            RecordEntry {
+                icon,
+                name,
+                reported,
+                best,
+            }
+        });
+        let list = heroes(&games);
+        let ranks = highlights(&list);
+        let has_highlights = !ranks.is_empty();
+        let heroes = list
+            .iter()
+            .map(|hero| {
+                let kda = [Metric::Kills, Metric::Deaths, Metric::Assists]
+                    .map(|metric| format!("{:.1}", metric.average(&hero.games).0.unwrap()))
+                    .join(" / ");
+                let souls = Metric::SoulsPerMinute
+                    .average(&hero.games)
+                    .0
+                    .map_or_else(|| "—".into(), whole);
+                HeroRowData {
+                    hero: hero.hero,
+                    games: hero.games.len(),
+                    wins: hero.wins,
+                    rate: hero.win_rate(),
+                    kda,
+                    souls,
+                    award_rate: hero.award_rate(),
+                    recent: hero.recent().collect(),
+                    highlight: ranks.get(&hero.hero).copied(),
+                }
+            })
+            .collect();
+        Self {
+            count: games.len(),
+            records,
+            heroes,
+            has_highlights,
+        }
+    }
+}
+
+fn record_card(entry: &RecordEntry, total: usize, compact: bool) -> Div {
     let size = if compact { 21. } else { 25. };
     panel()
         .flex_1()
@@ -52,11 +126,11 @@ fn record_card(
         .child(
             row()
                 .gap(dp(6.))
-                .child(icon(icon_name, 14., GOLD))
-                .child(label(name))
-                .when(reported < games.len(), |r| {
+                .child(icon(entry.icon, 14., GOLD))
+                .child(label(entry.name))
+                .when(entry.reported < total, |r| {
                     r.child(div().flex_1()).child(text(
-                        format!("{reported}/{}", games.len()),
+                        format!("{}/{total}", entry.reported),
                         12.,
                         MUTED,
                     ))
@@ -64,31 +138,30 @@ fn record_card(
         )
         .child(
             ellipsis(
-                record.map_or_else(|| "—".into(), |(value, _)| whole(value)),
+                entry
+                    .best
+                    .as_ref()
+                    .map_or_else(|| "—".into(), |(value, _, _)| value.clone()),
                 size,
                 TEXT,
             )
             .font_weight(FontWeight::SEMIBOLD),
         )
-        .when_some(record, |card, (_, game)| {
+        .when_some(entry.best.as_ref(), |card, (_, hero, id)| {
             card.child(
                 row()
                     .gap(dp(6.))
-                    .child(
-                        portrait(game.me.hero, true)
-                            .size(dp(24.))
-                            .rounded(dp(RADIUS_XS)),
-                    )
+                    .child(portrait(*hero, true).size(dp(24.)).rounded(dp(RADIUS_XS)))
                     .child(
                         column()
                             .flex_1()
                             .min_w_0()
-                            .child(ellipsis(hero_name(game.me.hero), 13., TEXT_SECONDARY))
-                            .child(ellipsis(format!("#{}", game.id), 12., MUTED)),
+                            .child(ellipsis(hero_name(*hero), 13., TEXT_SECONDARY))
+                            .child(ellipsis(format!("#{id}"), 12., MUTED)),
                     ),
             )
         })
-        .when(record.is_none(), |card| {
+        .when(entry.best.is_none(), |card| {
             card.child(text("No data", 13., MUTED))
         })
 }
@@ -113,15 +186,10 @@ fn hero_line(cells: [Div; 7], compact: bool) -> Div {
         )
 }
 
-fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) -> Div {
-    let n = hero.games.len();
-    let rate = hero.win_rate();
-    let color = if rate >= 50. { WIN } else { LOSS };
+fn hero_row(hero: &HeroRowData, compact: bool) -> Div {
+    let n = hero.games;
+    let color = if hero.rate >= 50. { WIN } else { LOSS };
     let size = if compact { 13. } else { 14. };
-    let kda = [Metric::Kills, Metric::Deaths, Metric::Assists]
-        .map(|metric| format!("{:.1}", metric.average(&hero.games).0.unwrap()))
-        .join(" / ");
-    let souls = Metric::SoulsPerMinute.average(&hero.games).0;
     let name = row()
         .flex_1()
         .min_w_0()
@@ -144,12 +212,12 @@ fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) ->
                             12.,
                             MUTED,
                         ))
-                        .when_some(highlight, |r, title| {
+                        .when_some(hero.highlight, |r, title| {
                             r.child(text(title, 12., GOLD).font_weight(FontWeight::SEMIBOLD))
                         }),
                 ),
         );
-    let form = row().gap(dp(2.)).children(hero.recent().map(|win| {
+    let form = row().gap(dp(2.)).children(hero.recent.iter().map(|&win| {
         let (letter, fg, bg) = if win {
             ("W", WIN, WIN_BG)
         } else {
@@ -166,10 +234,10 @@ fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) ->
         [
             name,
             text(n.to_string(), size, TEXT_STAT),
-            text(format!("{rate:.0}%"), size, color).font_weight(FontWeight::SEMIBOLD),
-            ellipsis(kda, size, TEXT_STAT),
-            ellipsis(souls.map_or_else(|| "—".into(), whole), size, SOULS),
-            text(hero.award_rate(), size, GOLD),
+            text(format!("{:.0}%", hero.rate), size, color).font_weight(FontWeight::SEMIBOLD),
+            ellipsis(hero.kda.clone(), size, TEXT_STAT),
+            ellipsis(hero.souls.clone(), size, SOULS),
+            text(hero.award_rate.clone(), size, GOLD),
             form,
         ],
         compact,
@@ -179,32 +247,31 @@ fn hero_row(hero: &HeroStats, highlight: Option<&'static str>, compact: bool) ->
     .border_color(rgb(BORDER_SUBTLE))
 }
 
-pub(super) fn dashboard(games: &[Game], mode: Option<GameMode>, compact: bool) -> Div {
-    let games: Vec<_> = scored(games, mode).collect();
+pub(super) fn dashboard(
+    games: &[Game],
+    mode: Option<GameMode>,
+    compact: bool,
+    cache: &mut Option<DashboardCache>,
+) -> Div {
+    let data = cache.get_or_insert_with(|| DashboardCache::build(games, mode));
     let scope = mode.map_or_else(|| "All modes".into(), mode_label);
-    let noun = if games.len() == 1 { "game" } else { "games" };
+    let noun = if data.count == 1 { "game" } else { "games" };
     let view = column().w_full().flex_none().gap(dp(12.)).child(title(
         "Personal records",
-        format!("{scope}  ·  {} scored {noun} loaded", games.len()),
+        format!("{scope}  ·  {} scored {noun} loaded", data.count),
         compact,
     ));
-    if games.is_empty() {
+    if data.count == 0 {
         return view.child(panel().p(dp(18.)).child(body(
             "No scored games loaded. Records and hero statistics appear after a win or loss.",
             14.,
             MUTED,
         )));
     }
-    let records = [
-        (Metric::Kills, "kill.svg", "Kills"),
-        (Metric::Damage, "playerdmg.svg", "Damage"),
-        (Metric::Healing, "heart.svg", "Healing"),
-        (Metric::SoulsPerMinute, "souls.svg", "Souls/min"),
-    ];
-    let heroes = heroes(&games);
-    let ranks = highlights(&heroes);
-    let cards =
-        records.map(|(metric, icon, name)| record_card(&games, metric, icon, name, compact));
+    let cards = data
+        .records
+        .iter()
+        .map(|entry| record_card(entry, data.count, compact));
     let header = [
         "Hero",
         "Games",
@@ -214,10 +281,8 @@ pub(super) fn dashboard(games: &[Game], mode: Option<GameMode>, compact: bool) -
         "MVP/Key",
         "Last 5",
     ];
-    let rows = heroes
-        .iter()
-        .map(|hero| hero_row(hero, ranks.get(&hero.hero).copied(), compact));
-    let ranking = if ranks.is_empty() {
+    let rows = data.heroes.iter().map(|hero| hero_row(hero, compact));
+    let ranking = if !data.has_highlights {
         "Best and worst need different win rates with 5+ games each"
     } else {
         "Best and worst by win rate  ·  5+ games per hero"

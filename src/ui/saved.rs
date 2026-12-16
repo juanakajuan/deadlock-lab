@@ -240,6 +240,18 @@ impl Saved {
         self.dialog.is_some()
     }
 
+    pub(super) fn has_list(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
+    pub(super) fn selected_game(&self) -> Option<&Game> {
+        self.entries.get(self.selected).map(|entry| &entry.game)
+    }
+
+    pub(super) fn scroll_handle(&self) -> ScrollHandle {
+        self.scroll.0.borrow().base_handle.clone()
+    }
+
     fn edit(&mut self, game: Game) {
         let mut draft = Draft::default();
         if let Some(entry) = self.find(game.id) {
@@ -487,7 +499,7 @@ impl Tracker {
                                 )
                                 .on_click(cx.listener(|v, _, _, cx| {
                                     v.saved.confirm(&v.local);
-                                    v.reset_details();
+                                    v.reset_details(cx);
                                     cx.notify();
                                 })),
                         ),
@@ -495,34 +507,29 @@ impl Tracker {
             )
     }
 
-    pub(super) fn saved_view(
-        &self,
-        feed: &Feed,
-        viewport: Size<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let Some(selected) = self.saved.entries.get(self.saved.selected) else {
-            let (title, hint) = if self.saved.unreadable {
-                (
-                    "Saved matches unavailable",
-                    "Restore the saved file and reopen this account. Nothing was overwritten.",
-                )
-            } else {
-                (
-                    "No saved matches",
-                    "Choose Bookmark or Add note on a match to keep it here.",
-                )
-            };
-            return column()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap(dp(12.))
-                .child(artwork("eye.png").size(dp(55.)).opacity(0.65))
-                .child(heading(title, 22.))
-                .child(body(hint, 14., MUTED));
+    pub(super) fn saved_empty(&self) -> Div {
+        let (title, hint) = if self.saved.unreadable {
+            (
+                "Saved matches unavailable",
+                "Restore the saved file and reopen this account. Nothing was overwritten.",
+            )
+        } else {
+            (
+                "No saved matches",
+                "Choose Bookmark or Add note on a match to keep it here.",
+            )
         };
-        let compact = viewport.width < px(COMPACT_WIDTH);
+        column()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(dp(12.))
+            .child(artwork("eye.png").size(dp(55.)).opacity(0.65))
+            .child(heading(title, 22.))
+            .child(body(hint, 14., MUTED))
+    }
+
+    pub(super) fn saved_sidebar(&self, cx: &mut Context<Self>) -> Div {
         let count = self.saved.entries.len();
         let list = uniform_list(
             "saved-list",
@@ -536,30 +543,20 @@ impl Tracker {
         .min_h_0()
         .px(dp(14.))
         .pb(dp(12.));
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .w_full()
+        column()
+            .size_full()
+            .bg(rgb(CHROME))
+            .border_r_1()
+            .border_color(rgb(BORDER))
             .child(
-                column()
-                    .h_full()
-                    .flex_none()
-                    .w(dp(if compact { 308. } else { 344. }))
-                    .bg(rgb(CHROME))
-                    .border_r_1()
-                    .border_color(rgb(BORDER))
-                    .child(
-                        row()
-                            .px(dp(16.))
-                            .py(dp(20.))
-                            .justify_between()
-                            .child(heading("Saved matches", 22.))
-                            .child(label(count.to_string())),
-                    )
-                    .child(list),
+                row()
+                    .px(dp(16.))
+                    .py(dp(20.))
+                    .justify_between()
+                    .child(heading("Saved matches", 22.))
+                    .child(label(count.to_string())),
             )
-            .child(self.details(feed, Some(&selected.game), viewport, cx))
+            .child(list)
     }
 
     fn saved_row(&self, index: usize, cx: &Context<Self>) -> Div {
@@ -622,7 +619,7 @@ impl Tracker {
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.saved.selected = index;
-                    v.reset_details();
+                    v.reset_details(cx);
                     cx.notify();
                 })),
         )

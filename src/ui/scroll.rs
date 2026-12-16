@@ -1,37 +1,105 @@
 use super::*;
+use std::sync::LazyLock;
 
 const WHEEL_LINE: Pixels = px(24.);
-const GLIDE_DURATION: Duration = Duration::from_millis(90);
+const PIXEL_GLIDE_THRESHOLD: Pixels = px(12.);
+const SPRING_OMEGA: f32 = 28.;
+const SETTLE_DISTANCE: f32 = 0.25;
+const SETTLE_VELOCITY: f32 = 4.;
+const MAX_STEP_SECONDS: f32 = 0.05;
 
-pub(super) struct Glide {
-    start: Pixels,
+static TRACE_SCROLL: LazyLock<bool> = LazyLock::new(|| {
+    std::env::var_os("DEADLOCK_SCROLL_TRACE")
+        .is_some_and(|v| !v.is_empty() && v != "0" && v != "false")
+});
+
+struct Glide {
+    position: Pixels,
+    velocity: f32,
     target: Pixels,
-    since: Instant,
+    last_tick: Instant,
 }
 
 impl Glide {
-    fn new(current: Pixels, delta: Pixels, limit: Pixels, previous: Option<Self>) -> Option<Self> {
-        let base = previous
-            .filter(|g| (g.target - current) * delta.signum() > px(0.))
-            .map_or(current, |g| g.target);
-        let target = (base + delta).clamp(-limit, px(0.));
+    fn push(current: Pixels, delta: Pixels, limit: Pixels, previous: Option<Self>) -> Option<Self> {
+        let same_direction = previous
+            .as_ref()
+            .is_some_and(|g| (g.target - current) * delta.signum() > px(0.));
+        if let Some(prev) = previous.filter(|_| same_direction) {
+            let target = (prev.target + delta).clamp(-limit, px(0.));
+            return (current != target || prev.velocity.abs() > SETTLE_VELOCITY).then_some(Self {
+                position: current,
+                velocity: prev.velocity,
+                target,
+                last_tick: prev.last_tick,
+            });
+        }
+        let target = (current + delta).clamp(-limit, px(0.));
         (current != target).then(|| Self {
-            start: current + (target - current) * 0.25,
+            position: current,
+            velocity: 0.,
             target,
-            since: Instant::now(),
+            last_tick: Instant::now(),
         })
     }
 
-    pub(super) fn advance(motion: &mut Option<Self>, handle: &ScrollHandle, window: &Window) {
-        let Some(g) = motion else { return };
-        let t = (g.since.elapsed().as_secs_f32() / GLIDE_DURATION.as_secs_f32()).min(1.);
-        let y = g.target + (g.start - g.target) * (1. - t).powi(3);
-        handle.set_offset(point(handle.offset().x, y));
-        if t < 1. {
-            window.request_animation_frame();
+    fn step(&mut self, dt: f32, limit: Pixels) -> (Pixels, bool) {
+        let max_scroll = f32::from(limit).max(0.);
+        let target = f32::from(self.target).clamp(-max_scroll, 0.);
+        self.target = px(target);
+        let dt = dt.clamp(0., MAX_STEP_SECONDS);
+        let displacement = f32::from(self.position) - target;
+        let decay = (-SPRING_OMEGA * dt).exp();
+        let c2 = self.velocity + SPRING_OMEGA * displacement;
+        let next_displacement = (displacement + c2 * dt) * decay;
+        let next_velocity = (self.velocity - SPRING_OMEGA * c2 * dt) * decay;
+        let raw = target + next_displacement;
+        let clamped = raw.clamp(-max_scroll, 0.);
+        let hit_edge = clamped != raw;
+        let settled = hit_edge
+            || (next_displacement.abs() <= SETTLE_DISTANCE
+                && next_velocity.abs() <= SETTLE_VELOCITY);
+        if settled {
+            self.position = if hit_edge { px(clamped) } else { self.target };
+            self.velocity = 0.;
+            (self.position, false)
         } else {
+            self.position = px(clamped);
+            self.velocity = next_velocity;
+            (self.position, true)
+        }
+    }
+
+    fn advance(motion: &mut Option<Self>, handle: &ScrollHandle) -> bool {
+        let Some(g) = motion else { return false };
+        let now = Instant::now();
+        let dt = now.duration_since(g.last_tick).as_secs_f32();
+        g.last_tick = now;
+        let (y, moving) = g.step(dt, handle.max_offset().height);
+        handle.set_offset(point(handle.offset().x, y));
+        if *TRACE_SCROLL {
+            eprintln!(
+                "scroll glide dt={:.2}ms y={:.2} target={:.2} vel={:.1} moving={moving}",
+                dt * 1000.,
+                f32::from(y),
+                f32::from(g.target),
+                g.velocity
+            );
+        }
+        if !moving {
             *motion = None;
         }
+        moving
+    }
+}
+
+fn glide_delta(delta: ScrollDelta, active: bool) -> Option<Pixels> {
+    match delta {
+        ScrollDelta::Lines(_) => Some(delta.pixel_delta(WHEEL_LINE).y),
+        ScrollDelta::Pixels(pixels) if active || pixels.y.abs() >= PIXEL_GLIDE_THRESHOLD => {
+            Some(pixels.y)
+        }
+        ScrollDelta::Pixels(_) => None,
     }
 }
 
@@ -104,67 +172,226 @@ impl Scrollbar {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pane {
     History,
+    Saved,
     Details,
+    Shop,
+    Plan,
 }
 
-pub(super) struct ScrollbarDrag {
+impl Pane {
+    const COUNT: usize = 5;
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+#[derive(Default)]
+struct Glides([Option<Glide>; Pane::COUNT]);
+
+impl Glides {
+    fn clear(&mut self, pane: Pane) {
+        self.0[pane.index()] = None;
+    }
+
+    fn clear_all(&mut self) {
+        self.0 = [None, None, None, None, None];
+    }
+
+    fn slot(&mut self, pane: Pane) -> &mut Option<Glide> {
+        &mut self.0[pane.index()]
+    }
+}
+
+struct ScrollbarDrag {
     pane: Pane,
     grab: Pixels,
 }
 
-impl Tracker {
-    fn handle(&self, pane: Pane) -> ScrollHandle {
-        match pane {
-            Pane::History => self.history_scroll.0.borrow().base_handle.clone(),
-            Pane::Details => self.details_scroll.clone(),
+#[derive(Clone)]
+pub(super) struct ScrollTarget {
+    pub(super) pane: Pane,
+    pub(super) handle: ScrollHandle,
+    pub(super) view: EntityId,
+}
+
+pub(super) struct ScrollOverlay {
+    tracker: Entity<Tracker>,
+    glides: Glides,
+    scrollbar_drag: Option<ScrollbarDrag>,
+    hovered_scrollbar: Option<Pane>,
+}
+
+impl ScrollOverlay {
+    pub(super) fn new(tracker: Entity<Tracker>) -> Self {
+        Self {
+            tracker,
+            glides: Glides::default(),
+            scrollbar_drag: None,
+            hovered_scrollbar: None,
         }
     }
 
-    fn history_has_list(&self) -> bool {
-        self.feed.as_ref().is_some_and(|feed| {
-            self.filters
-                .visible_indices(&feed.book.games)
-                .next()
-                .is_some()
-        })
+    pub(super) fn clear(&mut self, pane: Pane) {
+        self.glides.clear(pane);
     }
 
-    fn scrollbar_for(&self, pane: Pane) -> Option<Scrollbar> {
-        if pane == Pane::History && !self.history_has_list() {
-            return None;
+    pub(super) fn clear_all(&mut self) {
+        self.glides.clear_all();
+        self.scrollbar_drag = None;
+        self.hovered_scrollbar = None;
+    }
+
+    pub(super) fn clear_drag(&mut self) {
+        self.scrollbar_drag = None;
+        self.hovered_scrollbar = None;
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        targets: &[Option<ScrollTarget>; 2],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut moving = [None; 2];
+        let mut count = 0;
+        for target in targets.iter().flatten() {
+            if Glide::advance(self.glides.slot(target.pane), &target.handle) {
+                moving[count] = Some(target.view);
+                count += 1;
+            }
         }
-        Scrollbar::for_handle(&self.handle(pane))
-    }
-
-    fn pane_at(&self, position: Point<Pixels>) -> Option<Pane> {
-        [Pane::History, Pane::Details].into_iter().find(|&pane| {
-            (pane != Pane::History || self.history_has_list())
-                && self.handle(pane).bounds().contains(&position)
-        })
-    }
-
-    fn hovered_pane_at(&self, position: Point<Pixels>) -> Option<Pane> {
-        [Pane::History, Pane::Details].into_iter().find(|&pane| {
-            self.scrollbar_for(pane)
-                .is_some_and(|bar| bar.track.contains(&position))
-        })
-    }
-
-    fn glide(&mut self, pane: Pane) -> &mut Option<Glide> {
-        match pane {
-            Pane::History => &mut self.history_glide,
-            Pane::Details => &mut self.details_glide,
+        if count > 0 {
+            let overlay_id = cx.entity_id();
+            window.on_next_frame(move |_, cx| {
+                cx.notify(overlay_id);
+                for view_id in moving.into_iter().flatten() {
+                    cx.notify(view_id);
+                }
+            });
         }
     }
 
-    pub(super) fn scroll_overlay(&self, cx: &Context<Self>) -> Div {
-        let panes = [
-            (
-                Pane::History,
-                self.history_has_list().then(|| self.handle(Pane::History)),
-            ),
-            (Pane::Details, Some(self.handle(Pane::Details))),
-        ];
+    fn active_targets(&self, cx: &Context<Self>) -> [Option<ScrollTarget>; 2] {
+        self.tracker.read(cx).active_scroll_targets()
+    }
+
+    fn target_for(&self, pane: Pane, cx: &Context<Self>) -> Option<ScrollTarget> {
+        self.active_targets(cx)
+            .into_iter()
+            .flatten()
+            .find(|target| target.pane == pane)
+    }
+
+    fn target_at(&self, position: Point<Pixels>, cx: &Context<Self>) -> Option<ScrollTarget> {
+        self.active_targets(cx)
+            .into_iter()
+            .flatten()
+            .find(|target| target.handle.bounds().contains(&position))
+    }
+
+    fn hovered_pane_at(&self, position: Point<Pixels>, cx: &Context<Self>) -> Option<Pane> {
+        self.active_targets(cx)
+            .into_iter()
+            .flatten()
+            .find(|target| {
+                Scrollbar::for_handle(&target.handle)
+                    .is_some_and(|bar| bar.track.contains(&position))
+            })
+            .map(|target| target.pane)
+    }
+
+    fn start_drag(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.scrollbar_drag = None;
+        let Some(target) = self.target_at(event.position, cx) else {
+            return;
+        };
+        let Some(bar) = Scrollbar::for_handle(&target.handle) else {
+            return;
+        };
+        if bar.track.contains(&event.position) {
+            self.hovered_scrollbar = Some(target.pane);
+            self.scrollbar_drag = Some(ScrollbarDrag {
+                pane: target.pane,
+                grab: bar.grab(event.position.y),
+            });
+            self.drag_to(event.position.y, cx);
+        }
+    }
+
+    fn drag_to(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let Some(ScrollbarDrag { pane, grab }) = self.scrollbar_drag else {
+            return;
+        };
+        let Some(target) = self.target_for(pane, cx) else {
+            self.scrollbar_drag = None;
+            return;
+        };
+        let Some(bar) = Scrollbar::for_handle(&target.handle) else {
+            self.scrollbar_drag = None;
+            return;
+        };
+        self.glides.clear(pane);
+        target
+            .handle
+            .set_offset(point(target.handle.offset().x, bar.offset(y, grab)));
+        cx.stop_propagation();
+        cx.notify();
+        let app: &mut App = cx;
+        app.notify(target.view);
+    }
+
+    fn end_drag(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.drag_to(event.position.y, cx);
+        let was_dragging = self.scrollbar_drag.take().is_some();
+        let hovered = self.hovered_pane_at(event.position, cx);
+        let hover_changed = self.hovered_scrollbar != hovered;
+        self.hovered_scrollbar = hovered;
+        if was_dragging || hover_changed {
+            cx.notify();
+        }
+    }
+
+    fn wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.target_at(event.position, cx) else {
+            return;
+        };
+        let motion = self.glides.slot(target.pane);
+        let Some(delta) = glide_delta(event.delta, motion.is_some()) else {
+            if *TRACE_SCROLL {
+                eprintln!("scroll pass delta={:?}", event.delta);
+            }
+            *motion = None;
+            return;
+        };
+        if delta == px(0.) {
+            return;
+        }
+        cx.stop_propagation();
+        let current = target.handle.offset().y;
+        let limit = target.handle.max_offset().height;
+        *motion = Glide::push(current, delta, limit, motion.take());
+        if *TRACE_SCROLL {
+            eprintln!(
+                "scroll wheel delta={:?} px={:.2} cur={:.2} limit={:.2} active={}",
+                event.delta,
+                f32::from(delta),
+                f32::from(current),
+                f32::from(limit),
+                motion.is_some()
+            );
+        }
+        if motion.is_some() {
+            cx.notify();
+            let app: &mut App = cx;
+            app.notify(target.view);
+        }
+    }
+}
+
+impl Render for ScrollOverlay {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let targets = self.active_targets(cx);
         let dragged_pane = self.scrollbar_drag.as_ref().map(|d| d.pane);
         let hovered_pane = self.hovered_scrollbar;
         div()
@@ -179,7 +406,7 @@ impl Tracker {
                     if view.scrollbar_drag.take().is_some() {
                         cx.notify();
                     }
-                    let hovered = view.hovered_pane_at(event.position);
+                    let hovered = view.hovered_pane_at(event.position, cx);
                     if view.hovered_scrollbar != hovered {
                         view.hovered_scrollbar = hovered;
                         cx.notify();
@@ -192,12 +419,12 @@ impl Tracker {
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
-                        for (pane, handle) in &panes {
-                            let Some(handle) = handle else { continue };
-                            let Some(bar) = Scrollbar::for_handle(handle) else {
+                        for target in targets.iter().flatten() {
+                            let Some(bar) = Scrollbar::for_handle(&target.handle) else {
                                 continue;
                             };
-                            let active = dragged_pane == Some(*pane) || hovered_pane == Some(*pane);
+                            let active = dragged_pane == Some(target.pane)
+                                || hovered_pane == Some(target.pane);
                             if active {
                                 window.paint_quad(
                                     fill(bar.track, rgba(0xffffff0d)).corner_radii(px(3.)),
@@ -216,82 +443,88 @@ impl Tracker {
                 .size_full(),
             )
     }
+}
 
-    fn start_drag(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.scrollbar_drag = None;
-        let Some(pane) = self.pane_at(event.position) else {
-            return;
-        };
-        let Some(bar) = self.scrollbar_for(pane) else {
-            return;
-        };
-        if bar.track.contains(&event.position) {
-            self.hovered_scrollbar = Some(pane);
-            self.scrollbar_drag = Some(ScrollbarDrag {
+impl Tracker {
+    pub(super) fn active_panes(&self) -> [Option<Pane>; 2] {
+        match (self.view, self.feed.is_some()) {
+            (View::History, true) => [
+                self.history_has_list().then_some(Pane::History),
+                Some(Pane::Details),
+            ],
+            (View::Saved, true) if self.saved.has_list() => {
+                [Some(Pane::Saved), Some(Pane::Details)]
+            }
+            (View::Builds, _) => [Some(Pane::Shop), Some(Pane::Plan)],
+            _ => [None, None],
+        }
+    }
+
+    pub(super) fn active_scroll_targets(&self) -> [Option<ScrollTarget>; 2] {
+        self.active_panes().map(|pane| {
+            pane.map(|pane| ScrollTarget {
                 pane,
-                grab: bar.grab(event.position.y),
-            });
-            self.drag_to(event.position.y, cx);
+                handle: self.scroll_handle(pane),
+                view: self.pane_entity_id(pane),
+            })
+        })
+    }
+
+    fn menu_open(&self) -> bool {
+        (self.view == View::History && self.filters.focus == search::Focus::Heroes)
+            || (self.view == View::Builds && self.builder.menu_open())
+    }
+
+    pub(super) fn show_scroll_overlay(&self) -> bool {
+        self.account.is_none()
+            && !self.settings_open
+            && !self.saved.dialog_open()
+            && !self.menu_open()
+            && self.active_panes().iter().any(Option::is_some)
+    }
+
+    fn scroll_handle(&self, pane: Pane) -> ScrollHandle {
+        match pane {
+            Pane::History => self.history_scroll.0.borrow().base_handle.clone(),
+            Pane::Saved => self.saved.scroll_handle(),
+            Pane::Details => self.details_scroll.clone(),
+            Pane::Shop => self.builder.shop_scroll_handle(),
+            Pane::Plan => self.builder.plan_scroll.clone(),
         }
     }
 
-    fn drag_to(&mut self, y: Pixels, cx: &mut Context<Self>) {
-        let Some(ScrollbarDrag { pane, grab }) = self.scrollbar_drag else {
-            return;
-        };
-        let handle = self.handle(pane);
-        let Some(bar) = self.scrollbar_for(pane) else {
-            self.scrollbar_drag = None;
-            return;
-        };
-        *self.glide(pane) = None;
-        handle.set_offset(point(handle.offset().x, bar.offset(y, grab)));
-        cx.stop_propagation();
-        cx.notify();
+    fn history_has_list(&self) -> bool {
+        self.feed.as_ref().is_some_and(|feed| {
+            self.filters
+                .visible_indices(&feed.book.games)
+                .next()
+                .is_some()
+        })
     }
 
-    fn end_drag(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.drag_to(event.position.y, cx);
-        let was_dragging = self.scrollbar_drag.take().is_some();
-        let hovered = self.hovered_pane_at(event.position);
-        let hover_changed = self.hovered_scrollbar != hovered;
-        self.hovered_scrollbar = hovered;
-        if was_dragging || hover_changed {
-            cx.notify();
-        }
+    pub(super) fn clear_glide(&self, pane: Pane, cx: &mut Context<Self>) {
+        self.panes
+            .overlay
+            .update(cx, |overlay, _| overlay.clear(pane));
     }
 
-    fn wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.pane_at(event.position) else {
-            return;
-        };
-        let handle = self.handle(pane);
-        let motion = self.glide(pane);
-        let ScrollDelta::Lines(_) = event.delta else {
-            *motion = None;
-            return;
-        };
-        let delta = event.delta.pixel_delta(WHEEL_LINE).y;
-        if delta == px(0.) {
-            return;
-        }
-        cx.stop_propagation();
-        *motion = Glide::new(
-            handle.offset().y,
-            delta,
-            handle.max_offset().height,
-            motion.take(),
-        );
-        if motion.is_some() {
-            cx.notify();
-        }
+    pub(super) fn clear_scroll_state(&self, cx: &mut Context<Self>) {
+        self.panes
+            .overlay
+            .update(cx, |overlay, _| overlay.clear_all());
+    }
+
+    pub(super) fn clear_scrollbar_drag(&self, cx: &mut Context<Self>) {
+        self.panes
+            .overlay
+            .update(cx, |overlay, _| overlay.clear_drag());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Glide, Scrollbar};
-    use gpui::{Bounds, point, px, size};
+    use super::{Glide, Scrollbar, glide_delta};
+    use gpui::{Bounds, ScrollDelta, point, px, size};
 
     #[test]
     fn scrollbar_requires_overflow_and_a_visible_pane() {
@@ -343,19 +576,68 @@ mod tests {
     }
 
     #[test]
-    fn wheel_bursts_accumulate_but_reversals_start_at_the_visible_position() {
-        let first = Glide::new(px(0.), px(-72.), px(500.), None);
-        let second = Glide::new(px(-20.), px(-72.), px(500.), first).unwrap();
+    fn wheel_bursts_preserve_velocity_and_reversals_reset_at_visible_position() {
+        let mut first = Glide::push(px(0.), px(-72.), px(500.), None).unwrap();
+        let (mid, moving) = first.step(0.032, px(500.));
+        assert!(moving);
+        let vel_before = first.velocity;
+        assert!(vel_before < 0.);
+
+        let second = Glide::push(mid, px(-72.), px(500.), Some(first)).unwrap();
         assert_eq!(second.target, px(-144.));
-        let reversed = Glide::new(px(-80.), px(72.), px(500.), Some(second)).unwrap();
+        assert_eq!(second.velocity, vel_before);
+
+        let reversed = Glide::push(px(-80.), px(72.), px(500.), Some(second)).unwrap();
         assert_eq!(reversed.target, px(-8.));
+        assert_eq!(reversed.velocity, 0.);
     }
 
     #[test]
     fn wheel_stops_at_either_edge() {
-        assert!(Glide::new(px(0.), px(72.), px(500.), None).is_none());
-        let last = Glide::new(px(-490.), px(-72.), px(500.), None).unwrap();
+        assert!(Glide::push(px(0.), px(72.), px(500.), None).is_none());
+        let last = Glide::push(px(-490.), px(-72.), px(500.), None).unwrap();
         assert_eq!(last.target, px(-500.));
-        assert!(Glide::new(px(-500.), px(-72.), px(500.), None).is_none());
+        assert!(Glide::push(px(-500.), px(-72.), px(500.), None).is_none());
+    }
+
+    #[test]
+    fn critically_damped_spring_reaches_target_monotonically_without_overshoot() {
+        for dt in [1. / 60., 1. / 144., 1. / 240.] {
+            let mut glide = Glide::push(px(-100.), px(-72.), px(500.), None).unwrap();
+            let mut prev = px(-100.);
+            let mut frames = 0;
+            loop {
+                let (next, moving) = glide.step(dt, px(500.));
+                assert!(next <= prev && next >= px(-172.));
+                prev = next;
+                frames += 1;
+                if !moving {
+                    break;
+                }
+                assert!(frames < 200);
+            }
+            assert_eq!(prev, px(-172.));
+            assert!(frames >= 8);
+        }
+    }
+
+    #[test]
+    fn pixel_wheel_deltas_glide_while_small_trackpad_steps_stay_direct() {
+        assert_eq!(
+            glide_delta(ScrollDelta::Lines(point(0., -3.)), false),
+            Some(px(-72.))
+        );
+        assert_eq!(
+            glide_delta(ScrollDelta::Pixels(point(px(0.), px(-45.))), false),
+            Some(px(-45.))
+        );
+        assert_eq!(
+            glide_delta(ScrollDelta::Pixels(point(px(0.), px(-6.))), false),
+            None
+        );
+        assert_eq!(
+            glide_delta(ScrollDelta::Pixels(point(px(0.), px(-6.))), true),
+            Some(px(-6.))
+        );
     }
 }

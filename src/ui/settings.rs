@@ -39,6 +39,12 @@ impl Scale {
             .max(1.)
     }
 
+    pub(super) fn viewport(self, window: &Window) -> Size<Pixels> {
+        let viewport = window.viewport_size();
+        let factor = self.fit(viewport);
+        size(viewport.width / factor, viewport.height / factor)
+    }
+
     pub(super) fn apply(self, window: &mut Window) -> Size<Pixels> {
         let viewport = window.viewport_size();
         let factor = self.fit(viewport);
@@ -54,8 +60,7 @@ impl Tracker {
             .flex_none()
             .child(text("Settings", 14., TEXT))
             .on_click(cx.listener(|v, _, _, cx| {
-                v.scrollbar_drag = None;
-                v.hovered_scrollbar = None;
+                v.clear_scrollbar_drag(cx);
                 v.settings_open = true;
                 cx.notify();
             }))

@@ -107,7 +107,7 @@ impl Stat {
         }
     }
 
-    fn leads(self, value: Option<u32>, players: &[Player]) -> bool {
+    fn leader_value(self, players: &[Player]) -> Option<u32> {
         matches!(
             self,
             Self::Kills
@@ -116,8 +116,15 @@ impl Stat {
                 | Self::Damage
                 | Self::BossDamage
                 | Self::Healing
-        ) && value.is_some_and(|n| n > 0)
-            && value == players.iter().filter_map(|p| self.value(p)).max()
+        )
+        .then(|| players.iter().filter_map(|p| self.value(p)).max())
+        .flatten()
+        .filter(|&n| n > 0)
+    }
+
+    #[cfg(test)]
+    fn leads(self, value: Option<u32>, players: &[Player]) -> bool {
+        value.is_some() && value == self.leader_value(players)
     }
 
     fn width(self, compact: bool) -> f32 {
@@ -500,6 +507,11 @@ impl Tracker {
         let players = self.sort.team(game, team);
         let souls = players.iter().map(|p| p.souls).sum();
         let tint = if team == Team::Amber { AMBER } else { SAPPHIRE };
+        let columns = self.sort.columns();
+        let leaders: Vec<Option<u32>> = columns
+            .iter()
+            .map(|&(stat, _)| stat.leader_value(game.players()))
+            .collect();
         let rows = players.into_iter().enumerate().map(|(index, p)| {
             let account = p.account;
             let mine = account == feed.account;
@@ -511,8 +523,8 @@ impl Tracker {
                 .get(&p.account)
                 .cloned()
                 .unwrap_or_else(|| format!("#{}", p.account));
-            let subtitle = match rank {
-                Some(rank) => format!("{} · {}", hero_name(p.hero), rank.label()),
+            let subtitle: SharedString = match rank {
+                Some(rank) => format!("{} · {}", hero_name(p.hero), rank.label()).into(),
                 None => hero_name(p.hero),
             };
             let player = row()
@@ -620,9 +632,9 @@ impl Tracker {
                     row()
                         .flex_none()
                         .gap(layout.column_gap())
-                        .children(self.sort.columns().iter().map(|&(stat, _)| {
+                        .children(columns.iter().enumerate().map(|(col, &(stat, _))| {
                             let value = stat.value(p);
-                            let leader = stat.leads(value, game.players());
+                            let leader = value.is_some() && value == leaders[col];
                             let color = if value.is_none() || stat == Stat::Deaths {
                                 MUTED
                             } else if leader {
@@ -686,6 +698,7 @@ impl Tracker {
         feed: &Feed,
         game: Option<&Game>,
         viewport: Size<Pixels>,
+        analytics: &mut Option<analytics::DashboardCache>,
         cx: &mut Context<Self>,
     ) -> Div {
         let tabs = [
@@ -703,15 +716,13 @@ impl Tracker {
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.detail = tab;
                             v.filters.focus = search::Focus::None;
-                            v.reset_details();
+                            v.reset_details(cx);
                             cx.notify();
                         }))
                 }),
         );
         column()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .child(
                 row()
                     .h(dp(48.))
@@ -723,7 +734,7 @@ impl Tracker {
                     }))
                     .child(controls),
             )
-            .child(self.detail_content(feed, game, viewport, cx))
+            .child(self.detail_content(feed, game, viewport, analytics, cx))
     }
 
     fn detail_content(
@@ -731,6 +742,7 @@ impl Tracker {
         feed: &Feed,
         game: Option<&Game>,
         viewport: Size<Pixels>,
+        analytics: &mut Option<analytics::DashboardCache>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let compact = viewport.width < px(COMPACT_WIDTH);
@@ -748,6 +760,7 @@ impl Tracker {
                 &feed.book.games,
                 self.filters.mode,
                 compact,
+                analytics,
             ));
         }
         let Some(game) = game else {

@@ -118,7 +118,7 @@ pub(super) fn items(
                         .flex_none()
                         .rounded(dp(3.))
                         .overflow_hidden()
-                        .child(artwork(format!("items/{id}.webp")).size_full())
+                        .child(artwork(item_asset(id)).size_full())
                         .hover(|s| s.opacity(0.8))
                         .tooltip(item::tooltip(catalog, id)),
                 )

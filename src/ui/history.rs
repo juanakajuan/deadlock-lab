@@ -1,6 +1,6 @@
 use super::*;
 use chrono::{DateTime, Local, NaiveDate};
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 const ROW_HEIGHT: f32 = 74.;
 const ROW_GAP: f32 = 7.;
@@ -253,12 +253,39 @@ fn top_heroes_panel(
     )
 }
 
-fn form(games: &[&Game]) -> Div {
-    let n = games.len();
+pub(super) struct SidebarCache {
+    now: i64,
+    session: Session,
+    modes: Vec<Option<GameMode>>,
+    recent: Vec<Outcome>,
+    heroes: Vec<HeroSummary>,
+    indices: Rc<Vec<usize>>,
+}
+
+impl SidebarCache {
+    fn build(games: &[Game], filters: &HistoryFilters) -> Self {
+        let now = Local::now();
+        Self {
+            session: Session::today(games, now.date_naive()),
+            now: now.timestamp(),
+            modes: mode_options(games).collect(),
+            recent: filters
+                .recent(games)
+                .into_iter()
+                .map(Game::result)
+                .collect(),
+            heroes: top_heroes(games, filters.mode, 3),
+            indices: Rc::new(filters.visible_indices(games).collect()),
+        }
+    }
+}
+
+fn form(outcomes: &[Outcome]) -> Div {
+    let n = outcomes.len();
     if n == 0 {
         return column();
     }
-    let wins = games.iter().filter(|g| g.result() == Outcome::Win).count();
+    let wins = outcomes.iter().filter(|&&o| o == Outcome::Win).count();
     let rate = 100. * wins as f32 / n as f32;
     column()
         .gap(dp(8.))
@@ -271,13 +298,18 @@ fn form(games: &[&Game]) -> Div {
                 .child(div().flex_1())
                 .child(text(format!("{rate:.0}% win rate"), 13., TEXT)),
         )
-        .child(row().gap(dp(3.)).children(games.iter().rev().map(|g| {
+        .child(row().gap(dp(3.)).children(outcomes.iter().rev().map(|&o| {
+            let tint = match o {
+                Outcome::Win => WIN,
+                Outcome::Loss => LOSS,
+                _ => MUTED,
+            };
             div()
                 .flex_1()
                 .max_w(dp(14.))
                 .rounded(dp(2.))
                 .h(dp(5.))
-                .bg(rgb(g.tint()))
+                .bg(rgb(tint))
         })))
 }
 
@@ -307,7 +339,7 @@ pub(super) fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<
 }
 
 impl Tracker {
-    pub(super) fn align_selection(&mut self) -> Option<usize> {
+    pub(super) fn align_selection(&mut self, cx: &mut Context<Self>) -> Option<usize> {
         let feed = self.feed.as_mut()?;
         let games = &feed.book.games;
         let visible: Vec<_> = self.filters.visible_indices(games).collect();
@@ -318,21 +350,21 @@ impl Tracker {
             return Some(index);
         }
         feed.select(games[*visible.first()?].id);
-        self.reset_details();
+        self.reset_details(cx);
         Some(0)
     }
 
     pub(super) fn filters_changed(&mut self, cx: &mut Context<Self>) {
-        self.scroll_history_to_top();
-        if let Some(index) = self.align_selection() {
+        self.scroll_history_to_top(cx);
+        if let Some(index) = self.align_selection(cx) {
             self.history_scroll
                 .scroll_to_item(index, ScrollStrategy::Center);
         }
         cx.notify();
     }
 
-    pub(super) fn scroll_history_to_top(&mut self) {
-        self.history_glide = None;
+    pub(super) fn scroll_history_to_top(&mut self, cx: &mut Context<Self>) {
+        self.clear_glide(scroll::Pane::History, cx);
         self.history_scroll
             .0
             .borrow()
@@ -345,13 +377,13 @@ impl Tracker {
         feed: &Feed,
         compact: bool,
         height: Pixels,
+        cache: &mut Option<SidebarCache>,
         cx: &mut Context<Self>,
     ) -> Div {
         let games = &feed.book.games;
         let rank = feed.book.ranks.get(&feed.account).copied();
-        let now = Local::now();
-        let session = Session::today(games, now.date_naive());
-        let now = now.timestamp();
+        let data = cache.get_or_insert_with(|| SidebarCache::build(games, &self.filters));
+        let now = data.now;
         let short = height < px(760.);
         let pad = if compact { 14. } else { 20. };
         let filter = segments().children(
@@ -370,25 +402,23 @@ impl Tracker {
                     }))
             }),
         );
-        let mode_list: Vec<Option<GameMode>> = mode_options(games).collect();
-        let wraps = mode_list.len() > 4;
+        let wraps = data.modes.len() > 4;
         let mode_pad = dp(if compact { 5. } else { 7. });
-        let modes = segments()
-            .when(wraps, |r| r.flex_wrap())
-            .children(mode_list.into_iter().map(|mode| {
-                let title = mode.map(mode_label).unwrap_or_else(|| "All modes".into());
-                segment(title, mode == self.filters.mode)
-                    .px(mode_pad)
-                    .flex_shrink_0()
-                    .when(!wraps, |s| s.flex_grow())
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.filters.mode = mode;
-                        v.filters_changed(cx);
-                    }))
-            }));
-        let recent = self.filters.recent(games);
-        let heroes = top_heroes(games, self.filters.mode, 3);
-        let indices: Vec<_> = self.filters.visible_indices(games).collect();
+        let modes =
+            segments()
+                .when(wraps, |r| r.flex_wrap())
+                .children(data.modes.iter().copied().map(|mode| {
+                    let title = mode.map(mode_label).unwrap_or_else(|| "All modes".into());
+                    segment(title, mode == self.filters.mode)
+                        .px(mode_pad)
+                        .flex_shrink_0()
+                        .when(!wraps, |s| s.flex_grow())
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.filters.mode = mode;
+                            v.filters_changed(cx);
+                        }))
+                }));
+        let indices = Rc::clone(&data.indices);
         let empty = indices.is_empty() && (!games.is_empty() || !self.filters.query.is_empty());
         let content = if empty {
             column()
@@ -418,9 +448,10 @@ impl Tracker {
                 )
                 .into_any_element()
         } else {
+            let count = indices.len();
             uniform_list(
                 "matches",
-                indices.len(),
+                count,
                 cx.processor(move |view, range: Range<usize>, _, cx| {
                     let feed = view.feed.as_ref().unwrap();
                     range
@@ -447,9 +478,7 @@ impl Tracker {
         };
 
         column()
-            .flex_none()
-            .w(dp(if compact { 308. } else { 344. }))
-            .h_full()
+            .size_full()
             .bg(rgb(CHROME))
             .border_r_1()
             .border_color(rgb(BORDER))
@@ -488,12 +517,12 @@ impl Tracker {
                                 .child(label("RANK")),
                         )
                     })
-                    .when(!games.is_empty(), |c| c.child(session.summary()))
+                    .when(!games.is_empty(), |c| c.child(data.session.summary()))
                     .child(modes)
                     .child(self.search_controls(games, cx))
-                    .when(!recent.is_empty(), |c| c.child(form(&recent)))
-                    .when(!heroes.is_empty(), |c| {
-                        c.child(top_heroes_panel(&heroes, self.filters.hero, short, cx))
+                    .when(!data.recent.is_empty(), |c| c.child(form(&data.recent)))
+                    .when(!data.heroes.is_empty(), |c| {
+                        c.child(top_heroes_panel(&data.heroes, self.filters.hero, short, cx))
                     }),
             )
             .child(content)
@@ -606,7 +635,7 @@ impl Tracker {
                 if v.detail == Detail::Heroes {
                     v.detail = Detail::Scoreboard;
                 }
-                v.reset_details();
+                v.reset_details(cx);
                 cx.notify();
             }));
         div().w_full().pb(dp(ROW_GAP)).child(card)
