@@ -348,6 +348,7 @@ impl Tracker {
         cx: &mut Context<Self>,
     ) -> Div {
         let games = &feed.book.games;
+        let rank = feed.book.ranks.get(&feed.account).copied();
         let now = Local::now();
         let session = Session::today(games, now.date_naive());
         let now = now.timestamp();
@@ -468,6 +469,25 @@ impl Tracker {
                             .child(heading("Match history", 22.))
                             .child(filter),
                     )
+                    .when_some(rank, |c, rank| {
+                        c.child(
+                            row()
+                                .gap(dp(10.))
+                                .px(dp(10.))
+                                .py(dp(if short { 5. } else { 7. }))
+                                .rounded(dp(RADIUS_SM))
+                                .bg(rgb(SURFACE))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .child(rank_icon(rank, if short { 34. } else { 44. }))
+                                .child(
+                                    ellipsis(rank.label(), if short { 14. } else { 16. }, TEXT)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .flex_1(),
+                                )
+                                .child(label("RANK")),
+                        )
+                    })
                     .when(!games.is_empty(), |c| c.child(session.summary()))
                     .child(modes)
                     .child(self.search_controls(games, cx))

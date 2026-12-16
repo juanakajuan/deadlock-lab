@@ -434,14 +434,15 @@ impl Tracker {
                         .child(
                             text(
                                 match stat {
-                                    Stat::Damage if !compact => "Plyr dmg",
-                                    Stat::BossDamage if !compact => "Obj dmg",
+                                    Stat::Damage if !compact => "PLYR DMG",
+                                    Stat::BossDamage if !compact => "OBJ DMG",
                                     _ => name,
-                                },
-                                if compact { 12. } else { 14. },
+                                }
+                                .to_ascii_uppercase(),
+                                if compact { 11. } else { 12. },
                                 color,
                             )
-                            .font_weight(FontWeight::SEMIBOLD),
+                            .font_weight(FontWeight::BOLD),
                         )
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.sort.toggle(stat);
@@ -450,8 +451,8 @@ impl Tracker {
                 )
             }))
             .child(
-                text("Items", 13., TEXT_SECONDARY)
-                    .font_weight(FontWeight::SEMIBOLD)
+                text("ITEMS", 12., TEXT_SECONDARY)
+                    .font_weight(FontWeight::BOLD)
                     .ml(dp(6.))
                     .w(dp(layout.items))
                     .flex_none(),
@@ -476,13 +477,19 @@ impl Tracker {
             let account = p.account;
             let mine = account == feed.account;
             let show_you = mine && self.visits.is_empty();
+            let rank = feed.book.ranks.get(&p.account).copied();
             let name = feed
                 .book
                 .names
                 .get(&p.account)
                 .cloned()
                 .unwrap_or_else(|| format!("#{}", p.account));
+            let subtitle = match rank {
+                Some(rank) => format!("{} · {}", hero_name(p.hero), rank.label()),
+                None => hero_name(p.hero),
+            };
             let player = row()
+                .font_family("Radiance")
                 .pr(dp(5.))
                 .flex_1()
                 .min_w_0()
@@ -518,14 +525,12 @@ impl Tracker {
                             }),
                         )
                         .child(
-                            text(hero_name(p.hero), 13., MUTED)
-                                .min_w_0()
-                                .overflow_hidden()
+                            ellipsis(subtitle, 13., MUTED)
                                 .h(dp(15.))
                                 .line_height(dp(15.)),
                         ),
                 )
-                .when(show_you || p.award.is_some(), |r| {
+                .when(show_you || p.award.is_some() || rank.is_some(), |r| {
                     r.child(
                         row()
                             .gap(dp(4.))
@@ -534,11 +539,17 @@ impl Tracker {
                                 b.child(styled_badge("YOU", BadgeTone::Identity))
                             })
                             .when_some(p.award, |b, award| {
-                                b.child(if compact && award == Award::KeyPlayer {
+                                b.child(if (compact || show_you) && award == Award::KeyPlayer {
                                     styled_badge("KEY", BadgeTone::KeyPlayer)
                                 } else {
                                     award_badge(award)
                                 })
+                            })
+                            .when_some(rank, |b, rank| {
+                                b.child(rank_icon(
+                                    rank,
+                                    (height - 6.).min(if compact { 28. } else { 34. }),
+                                ))
                             }),
                     )
                 });
@@ -602,7 +613,7 @@ impl Tracker {
                     stat.cell(compact).child(
                         text(number(value), if compact { 13. } else { 15. }, color)
                             .when(leader || mine || stat == self.sort.stat, |v| {
-                                v.font_weight(FontWeight::SEMIBOLD)
+                                v.font_weight(FontWeight::BOLD)
                             })
                             .when(leader, |v| {
                                 v.relative().child(
@@ -622,6 +633,7 @@ impl Tracker {
         column()
             .w_full()
             .flex_none()
+            .font_family("Jost")
             .bg(rgb(PANEL))
             .rounded(dp(RADIUS_MD))
             .overflow_hidden()

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import json
+import sys
 from math import cos, sin, pi
 from PIL import Image, ImageOps, ImageDraw
 
@@ -90,6 +91,53 @@ def shop_snapshot(items):
     return json.dumps(shop, ensure_ascii=False, separators=(",", ":"))
 
 
+def rank_icon(entry):
+    tier, subrank, url = entry
+    image = picture(url)
+    bbox = image.getbbox()
+    if bbox:
+        image = image.crop(bbox)
+    image.thumbnail((128, 128), Image.Resampling.LANCZOS)
+    image.save(ROOT / "ranks" / f"{tier * 10 + subrank}.webp", quality=90)
+
+
+def download_ranks():
+    ranks = json.loads(fetch(API + "ranks"))
+    metadata = {
+        str(r["tier"]): {"name": r["name"], "color": r["color"]}
+        for r in ranks
+        if r.get("tier", 0) > 0
+    }
+    (ROOT / "ranks.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")
+    (ROOT / "ranks").mkdir()
+    tasks = []
+    for r in ranks:
+        tier = r.get("tier", 0)
+        if tier <= 0:
+            continue
+        images = r.get("images", {})
+        for subrank in range(1, 7):
+            url = images.get(f"small_subrank{subrank}_webp") or images.get(f"subrank{subrank}_webp")
+            if url:
+                tasks.append((tier, subrank, url))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(rank_icon, tasks))
+
+
+def download_fonts():
+    fonts = json.loads(fetch(API + "fonts"))
+    for file in [
+        "reaver-bold.otf",
+        "radiance-regular.otf",
+        "radiance-semibold.otf",
+        "jost-regular.ttf",
+        "jost-medium.ttf",
+        "jost-semibold.ttf",
+        "jost-bold.ttf",
+    ]:
+        (ROOT / file).write_bytes(fetch(fonts[file]))
+
+
 def download():
     items = [i for i in json.loads(fetch(API + "items"))
              if i["type"] == "upgrade" and not i["name"].startswith("upgrade_")]
@@ -104,9 +152,7 @@ def download():
         list(pool.map(item_icon, items))
     names = {h["id"]: h["name"] for h in roster}
     (ROOT / "heroes.json").write_text(json.dumps(names, indent=2, ensure_ascii=False) + "\n")
-    fonts = json.loads(fetch(API + "fonts"))
-    for file in ["reaver-bold.otf", "radiance-regular.otf", "radiance-semibold.otf"]:
-        (ROOT / file).write_bytes(fetch(fonts[file]))
+    download_fonts()
     eye = picture(CDN + "main_menu/logo_icon.png")
     eye.thumbnail((144, 144), Image.Resampling.LANCZOS)
     eye.save(ROOT / "eye.png")
@@ -123,13 +169,19 @@ def download():
         url = f"https://assets-bucket.deadlock-api.com/assets-api-res/icons/post_game/attributes/icon_{attr}.svg"
         (ROOT / f"{attr}.svg").write_bytes(fetch(url))
     backdrop()
+    download_ranks()
 
 
 if __name__ == "__main__":
     ASSETS.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=ASSETS) as staging:
         ROOT = Path(staging)
-        download()
+        if "--ranks" in sys.argv[1:]:
+            download_ranks()
+        elif "--fonts" in sys.argv[1:]:
+            download_fonts()
+        else:
+            download()
         for path in ROOT.rglob("*"):
             if path.is_file():
                 target = ASSETS / path.relative_to(ROOT)

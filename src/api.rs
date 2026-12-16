@@ -1,12 +1,12 @@
 mod timeline;
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::model::{Award, Game, Outcome, Player, Profile, Team};
+use crate::model::{Award, Game, Outcome, Player, Profile, Rank, Team};
 
 pub(crate) fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
     Ok(ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
@@ -262,6 +262,37 @@ pub fn profiles(ids: &[u32]) -> Result<Vec<Profile>> {
             })
         })
         .collect())
+}
+
+#[derive(Deserialize)]
+struct AccountRank {
+    account_id: u32,
+    badge: u32,
+}
+
+fn parse_ranks(rows: Vec<AccountRank>) -> Vec<(u32, Option<Rank>)> {
+    rows.into_iter()
+        .map(|row| (row.account_id, Rank::from_badge(row.badge)))
+        .collect()
+}
+
+pub fn ranks(ids: &[u32]) -> Result<Vec<(u32, Option<Rank>)>> {
+    let mut seen = HashSet::new();
+    let unique: Vec<u32> = ids
+        .iter()
+        .copied()
+        .filter(|&id| id != 0 && seen.insert(id))
+        .collect();
+    if unique.is_empty() {
+        return Ok(Vec::new());
+    }
+    let query = unique
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let rows: Vec<AccountRank> = get(&format!("players/rank?account_ids={query}"))?;
+    Ok(parse_ranks(rows))
 }
 
 #[cfg(test)]
@@ -576,6 +607,28 @@ mod tests {
                 (10, Some(Award::Mvp)),
                 (11, Some(Award::KeyPlayer)),
                 (12, Some(Award::KeyPlayer)),
+                (13, None),
+                (14, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_ranks_decodes_valid_badges_and_maps_unranked_or_invalid_to_none() {
+        let rows: Vec<AccountRank> = serde_json::from_value(json!([
+            {"account_id": 10, "badge": 93, "extra_field": "ignored"},
+            {"account_id": 11, "badge": 0},
+            {"account_id": 12, "badge": 116},
+            {"account_id": 13, "badge": 17},
+            {"account_id": 14, "badge": 999}
+        ]))
+        .unwrap();
+        assert_eq!(
+            parse_ranks(rows),
+            vec![
+                (10, Rank::from_badge(93)),
+                (11, None),
+                (12, Rank::from_badge(116)),
                 (13, None),
                 (14, None),
             ]

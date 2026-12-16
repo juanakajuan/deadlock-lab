@@ -13,7 +13,7 @@ use crate::{
     ingest::IngestLog,
     local::Local,
     log::MatchLog,
-    model::{Award, Game, Profile},
+    model::{Award, Game, Profile, Rank},
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -25,6 +25,8 @@ const MAX_LOOKUPS: usize = 4;
 pub struct Library {
     pub games: Vec<Game>,
     pub names: HashMap<u32, String>,
+    #[serde(default)]
+    pub ranks: HashMap<u32, Rank>,
 }
 
 impl Library {
@@ -94,6 +96,7 @@ pub enum Event {
     Details(u64, anyhow::Result<Option<Game>>),
     Awards(Vec<u64>, anyhow::Result<Vec<(u64, Option<Award>)>>),
     Names(anyhow::Result<Vec<Profile>>),
+    Ranks(anyhow::Result<Vec<(u32, Option<Rank>)>>),
 }
 
 fn monitor(path: Option<PathBuf>, helper: Option<PathBuf>, out: Sender<Event>) {
@@ -193,6 +196,7 @@ pub struct Feed {
     failed: HashSet<u64>,
     awards_loading: bool,
     awards_seen: HashSet<u64>,
+    ranks_fetched: HashSet<u32>,
     tx: Sender<Event>,
 }
 
@@ -245,6 +249,7 @@ impl Feed {
             failed: HashSet::new(),
             awards_loading: false,
             awards_seen: HashSet::new(),
+            ranks_fetched: HashSet::new(),
         }
     }
 
@@ -275,6 +280,24 @@ impl Feed {
         }
         self.selected = Some(id);
         self.details(id, false);
+        if let Some(game) = self.game() {
+            let ids: Vec<u32> = game.players().iter().map(|p| p.account).collect();
+            self.fetch_ranks(ids, false);
+        }
+    }
+
+    fn fetch_ranks(&mut self, ids: impl IntoIterator<Item = u32>, force: bool) {
+        let mut seen = HashSet::new();
+        let requested: Vec<u32> = ids
+            .into_iter()
+            .filter(|&id| id != 0 && seen.insert(id))
+            .filter(|id| force || !self.ranks_fetched.contains(id))
+            .collect();
+        if requested.is_empty() {
+            return;
+        }
+        self.ranks_fetched.extend(requested.iter().copied());
+        self.send(move || Event::Ranks(api::ranks(&requested)));
     }
 
     fn send(&self, fetch: impl FnOnce() -> Event + Send + 'static) {
@@ -330,6 +353,7 @@ impl Feed {
             return;
         }
         self.awards_seen.clear();
+        self.ranks_fetched.clear();
         self.history();
         self.awards();
         if let Some(id) = self.selected {
@@ -347,6 +371,7 @@ impl Feed {
                     .map(|p| p.account),
             );
         }
+        self.fetch_ranks(ids.iter().copied(), true);
         self.send(move || Event::Names(api::profiles(&ids)));
     }
 
@@ -420,6 +445,7 @@ impl Feed {
                 if let Ok(Some(game)) = result {
                     self.failed.remove(&id);
                     let ids = game.players().iter().map(|p| p.account).collect::<Vec<_>>();
+                    self.fetch_ranks(ids.iter().copied(), true);
                     self.send(move || Event::Names(api::profiles(&ids)));
                     self.book.merge([game]);
                 } else {
@@ -458,6 +484,29 @@ impl Feed {
                 self.book
                     .names
                     .extend(profiles.into_iter().map(|p| (p.account, p.name)));
+            }
+            Event::Ranks(result) => {
+                let Ok(rows) = result else {
+                    return false;
+                };
+                let mut changed = false;
+                for (account, rank) in rows {
+                    match rank {
+                        Some(rank) => {
+                            if self.book.ranks.insert(account, rank) != Some(rank) {
+                                changed = true;
+                            }
+                        }
+                        None => {
+                            if self.book.ranks.remove(&account).is_some() {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if !changed {
+                    return false;
+                }
             }
         }
         self.reconcile_selection(previous);
@@ -793,5 +842,44 @@ mod tests {
                 .collect::<Vec<_>>(),
             [&(12, true)]
         );
+    }
+
+    #[test]
+    fn legacy_cached_library_without_ranks_deserializes() {
+        let library: Library = serde_json::from_value(json!({
+            "games": [],
+            "names": {"1": "Player"}
+        }))
+        .unwrap();
+        assert!(library.ranks.is_empty());
+        assert_eq!(library.names.get(&1).map(String::as_str), Some("Player"));
+    }
+
+    #[test]
+    fn ranks_event_inserts_removes_and_skips_unchanged_updates() {
+        let (tx, _) = async_channel::unbounded();
+        let mut feed = Feed::from_cache(1, Library::default(), tx);
+        feed.cache_unreadable = true;
+        let local = Local::discover();
+        let phantom = Rank::from_badge(93).unwrap();
+        let eternus = Rank::from_badge(116).unwrap();
+
+        assert!(feed.apply(
+            Event::Ranks(Ok(vec![(1, Some(phantom)), (2, Some(eternus)), (3, None)])),
+            &local,
+        ));
+        assert_eq!(feed.book.ranks.get(&1), Some(&phantom));
+        assert_eq!(feed.book.ranks.get(&2), Some(&eternus));
+        assert!(!feed.book.ranks.contains_key(&3));
+
+        assert!(!feed.apply(
+            Event::Ranks(Ok(vec![(1, Some(phantom)), (3, None)])),
+            &local,
+        ));
+
+        assert!(feed.apply(Event::Ranks(Ok(vec![(2, None)])), &local));
+        assert!(!feed.book.ranks.contains_key(&2));
+
+        assert!(!feed.apply(Event::Ranks(Err(anyhow::anyhow!("network"))), &local));
     }
 }

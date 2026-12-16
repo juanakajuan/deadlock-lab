@@ -25,7 +25,7 @@ use gpui::{prelude::*, *};
 use crate::{
     feed::{Feed, SyncSource},
     local::{Local, account_id},
-    model::{Award, Game, GameMode, Outcome, Team},
+    model::{Award, Game, GameMode, Outcome, Rank, Team},
 };
 
 use history::HistoryFilters;
@@ -102,6 +102,21 @@ fn portrait(id: u32, small: bool) -> Img {
         "eye.png".into()
     };
     artwork(path).flex_none()
+}
+
+fn rank_icon(rank: Rank, size: f32) -> Img {
+    artwork(rank.asset_path())
+        .size(dp(size))
+        .object_fit(ObjectFit::Contain)
+        .flex_none()
+}
+
+fn rank_badge(rank: Rank, icon_size: f32, font_size: f32) -> Div {
+    row()
+        .gap(dp(5.))
+        .flex_none()
+        .child(rank_icon(rank, icon_size))
+        .child(text(rank.label(), font_size, TEXT_SECONDARY).font_weight(FontWeight::SEMIBOLD))
 }
 
 fn row() -> Div {
@@ -672,6 +687,7 @@ impl Tracker {
                         SyncSource::History => (MUTED, "Checking every minute".into()),
                     }
                 };
+                let rank = feed.book.ranks.get(&feed.account).copied();
                 let name = feed
                     .book
                     .names
@@ -733,7 +749,7 @@ impl Tracker {
                         .id("profile")
                         .cursor_pointer()
                         .gap(dp(8.))
-                        .h(dp(34.))
+                        .h(dp(40.))
                         .px(dp(8.))
                         .rounded(dp(RADIUS_SM))
                         .hover(|s| s.bg(rgb(SURFACE_HOVER)))
@@ -755,6 +771,17 @@ impl Tracker {
                                 .max_w(dp(148.))
                                 .font_weight(FontWeight::SEMIBOLD),
                         )
+                        .when_some(rank, |r, rank| {
+                            r.child(
+                                rank_badge(rank, 32., 13.)
+                                    .px(dp(8.))
+                                    .py(dp(2.))
+                                    .rounded(dp(RADIUS_XS))
+                                    .bg(rgb(SURFACE_CONTROL))
+                                    .border_1()
+                                    .border_color(rgb(BORDER_SUBTLE)),
+                            )
+                        })
                         .child(icon("chevron.svg", 14., MUTED))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.scrollbar_drag = None;
@@ -772,10 +799,16 @@ impl Tracker {
     fn account_dialog(&self, entry: &AccountEntry, cx: &mut Context<Self>) -> Div {
         let message: SharedString = match self.feed.as_ref() {
             None => "Track your finished matches".into(),
-            Some(f) => match f.book.names.get(&f.account) {
-                Some(name) => format!("Viewing {name} ({})", f.account).into(),
-                None => format!("Viewing account {}", f.account).into(),
-            },
+            Some(f) => {
+                let base = match f.book.names.get(&f.account) {
+                    Some(name) => format!("Viewing {name} ({})", f.account),
+                    None => format!("Viewing account {}", f.account),
+                };
+                match f.book.ranks.get(&f.account).copied() {
+                    Some(rank) => format!("{base} · {}", rank.label()).into(),
+                    None => base.into(),
+                }
+            }
         };
         let input_content = if entry.input.is_empty() {
             row()

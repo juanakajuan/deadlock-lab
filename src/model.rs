@@ -159,6 +159,79 @@ impl Game {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+pub struct Rank {
+    badge: u8,
+}
+
+#[derive(Deserialize)]
+struct RankMeta {
+    name: &'static str,
+}
+
+impl Rank {
+    pub fn from_badge(badge: u32) -> Option<Self> {
+        let badge = u8::try_from(badge).ok()?;
+        let tier = badge / 10;
+        let subrank = badge % 10;
+        ((1..=11).contains(&tier) && (1..=6).contains(&subrank)).then_some(Self { badge })
+    }
+
+    pub fn badge(self) -> u8 {
+        self.badge
+    }
+
+    pub fn tier(self) -> u8 {
+        self.badge / 10
+    }
+
+    pub fn subrank(self) -> u8 {
+        self.badge % 10
+    }
+
+    pub fn tier_name(self) -> &'static str {
+        static RANKS: LazyLock<HashMap<u8, RankMeta>> = LazyLock::new(|| {
+            serde_json::from_str(include_str!("../assets/ranks.json")).expect("bundled ranks")
+        });
+        RANKS.get(&self.tier()).map_or("", |meta| meta.name)
+    }
+
+    pub fn subrank_roman(self) -> &'static str {
+        match self.subrank() {
+            1 => "I",
+            2 => "II",
+            3 => "III",
+            4 => "IV",
+            5 => "V",
+            6 => "VI",
+            _ => "",
+        }
+    }
+
+    pub fn label(self) -> String {
+        format!("{} {}", self.tier_name(), self.subrank_roman())
+    }
+
+    pub fn asset_path(self) -> String {
+        format!("ranks/{}.webp", self.badge)
+    }
+}
+
+impl TryFrom<u32> for Rank {
+    type Error = &'static str;
+
+    fn try_from(badge: u32) -> Result<Self, Self::Error> {
+        Self::from_badge(badge).ok_or("invalid Deadlock rank badge")
+    }
+}
+
+impl From<Rank> for u32 {
+    fn from(rank: Rank) -> Self {
+        u32::from(rank.badge)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Profile {
     pub account: u32,
@@ -214,5 +287,37 @@ mod tests {
         assert_eq!(cached.match_mode, None);
         assert_eq!(cached.timeline, None);
         assert_eq!(cached.game_mode(), GameMode::Standard);
+    }
+
+    #[test]
+    fn rank_validates_badges_formats_labels_orders_and_round_trips_serde() {
+        for invalid in [0, 1, 10, 17, 20, 110, 117, 121, 255, u32::MAX] {
+            assert_eq!(Rank::from_badge(invalid), None, "badge {invalid}");
+            assert!(serde_json::from_value::<Rank>(json!(invalid)).is_err());
+        }
+
+        let initiate = Rank::from_badge(11).unwrap();
+        let phantom = Rank::from_badge(93).unwrap();
+        let eternus = Rank::from_badge(116).unwrap();
+
+        assert_eq!((initiate.badge(), initiate.tier(), initiate.subrank()), (11, 1, 1));
+        assert_eq!(initiate.label(), "Initiate I");
+        assert_eq!(initiate.asset_path(), "ranks/11.webp");
+
+        assert_eq!((phantom.badge(), phantom.tier(), phantom.subrank()), (93, 9, 3));
+        assert_eq!(phantom.label(), "Phantom III");
+        assert_eq!(phantom.asset_path(), "ranks/93.webp");
+
+        assert_eq!((eternus.badge(), eternus.tier(), eternus.subrank()), (116, 11, 6));
+        assert_eq!(eternus.label(), "Eternus VI");
+        assert_eq!(eternus.asset_path(), "ranks/116.webp");
+
+        assert!(initiate < phantom);
+        assert!(phantom < eternus);
+
+        let encoded = serde_json::to_value(phantom).unwrap();
+        assert_eq!(encoded, json!(93));
+        let decoded: Rank = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, phantom);
     }
 }
