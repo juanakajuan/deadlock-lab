@@ -90,23 +90,24 @@ pub(super) fn items(
     slots: usize,
     catalog: &Rc<Catalog>,
 ) -> Div {
+    let gap = 2.;
     let area = column()
         .w(dp(width))
         .flex_none()
         .justify_center()
-        .gap(dp(2.));
+        .gap(dp(gap));
     let Some(ids) = &player.items else {
         return area.child(text("—", 14., MUTED));
     };
-    let rows = if slots as f32 * 18. > width { 2 } else { 1 };
+    let rows = if slots as f32 * 24. > width { 2 } else { 1 };
     let columns = slots.div_ceil(rows);
-    let size = ((width + 2.) / columns as f32 - 2.)
-        .min((height - 2.) / rows as f32 - 2.)
-        .min(29.)
+    let size = ((width + gap) / columns as f32 - gap)
+        .min((height - 10. + gap) / rows as f32 - gap)
+        .min(28.)
         .floor();
     area.children(ids.chunks(columns).enumerate().map(|(line, chunk)| {
         row()
-            .gap(dp(2.))
+            .gap(dp(gap))
             .children(chunk.iter().enumerate().filter_map(move |(index, &id)| {
                 upgrade(id)?;
                 let slot = line * columns + index;
@@ -115,7 +116,7 @@ pub(super) fn items(
                         .id(("item", slot))
                         .size(dp(size))
                         .flex_none()
-                        .rounded(dp(2.))
+                        .rounded(dp(3.))
                         .overflow_hidden()
                         .child(artwork(format!("items/{id}.webp")).size_full())
                         .hover(|s| s.opacity(0.8))

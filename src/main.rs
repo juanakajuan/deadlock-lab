@@ -81,10 +81,7 @@ fn main() {
             "reaver-bold.otf",
             "radiance-regular.otf",
             "radiance-semibold.otf",
-            "jost-regular.ttf",
-            "jost-medium.ttf",
-            "jost-semibold.ttf",
-            "jost-bold.ttf",
+            "radiance-bold.otf",
         ]
         .into_iter()
         .filter_map(|p| Assets::get(p).map(|a| a.data))

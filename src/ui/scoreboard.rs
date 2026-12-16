@@ -48,9 +48,9 @@ impl BoardLayout {
         let width = f32::from(viewport.width);
         let compact = width < COMPACT_WIDTH;
         let items = if compact {
-            132. + (width - f32::from(crate::MIN_SIZE.width)) * 0.35
+            (120. + (width - f32::from(crate::MIN_SIZE.width)) * 0.2).min(168.)
         } else {
-            (216. + (width - COMPACT_WIDTH) * 0.4).min(336.)
+            (144. + (width - COMPACT_WIDTH) * 0.25).min(240.)
         };
         let inventories = players.iter().filter_map(|p| p.items.as_deref());
         let slots = inventories
@@ -68,15 +68,25 @@ impl BoardLayout {
             slots,
             peak,
             compact,
-            height: ((f32::from(viewport.height) - 489.) / 12.)
-                .clamp(36., 54.)
-                .floor(),
+            height: if compact { 44. } else { 48. },
             items: items.floor(),
         }
     }
 
     fn padding(self) -> Rems {
-        dp(if self.compact { 8. } else { 16. })
+        dp(if self.compact { 10. } else { 16. })
+    }
+
+    fn column_gap(self) -> Rems {
+        dp(if self.compact { 1. } else { 2. })
+    }
+
+    fn items_gap(self) -> Rems {
+        dp(if self.compact { 6. } else { 10. })
+    }
+
+    fn header_font(self) -> f32 {
+        if self.compact { 11. } else { 12. }
     }
 }
 
@@ -112,10 +122,10 @@ impl Stat {
 
     fn width(self, compact: bool) -> f32 {
         let (small, wide) = match self {
-            Self::Kills | Self::Assists => (28., 40.),
-            Self::Deaths => (24., 32.),
-            Self::Level | Self::LastHits | Self::Denies | Self::DamageTaken => (72., 102.),
-            _ => (52., 74.),
+            Self::Kills | Self::Assists => (28., 34.),
+            Self::Deaths => (24., 30.),
+            Self::Level | Self::LastHits | Self::Denies | Self::DamageTaken => (72., 92.),
+            _ => (52., 68.),
         };
         if compact { small } else { wide }
     }
@@ -385,20 +395,32 @@ impl Tracker {
         row()
             .w_full()
             .flex_none()
-            .h(dp(40.))
+            .py(dp(if compact { 6. } else { 8. }))
             .bg(rgb(bg))
+            .border_b_1()
+            .border_color(rgb(BORDER))
             .px(layout.padding())
             .child(
                 row()
                     .flex_1()
                     .min_w_0()
                     .gap(dp(8.))
-                    .child(artwork(badge).size(dp(23.)).object_fit(ObjectFit::Contain))
+                    .child(
+                        artwork(badge)
+                            .size(dp(if compact { 22. } else { 25. }))
+                            .object_fit(ObjectFit::Contain),
+                    )
                     .child(
                         column()
+                            .gap(dp(1.))
                             .child(
-                                heading(name, if compact { 15. } else { 17. })
-                                    .text_color(rgb(color)),
+                                row()
+                                    .gap(dp(6.))
+                                    .child(
+                                        heading(name, if compact { 15. } else { 17. })
+                                            .text_color(rgb(color)),
+                                    )
+                                    .when(winner, |r| r.child(icon("crown.svg", 15., GOLD))),
                             )
                             .child(
                                 row()
@@ -408,52 +430,57 @@ impl Tracker {
                                         text(number(Some(souls)), 12., SOULS).line_height(dp(14.)),
                                     ),
                             ),
-                    )
-                    .when(winner, |r| r.child(icon("crown.svg", 18., GOLD))),
+                    ),
             )
-            .children(self.sort.columns().iter().map(|&(stat, name)| {
-                let active = stat == self.sort.stat;
-                let color = if active { TEXT } else { TEXT_SECONDARY };
-                stat.cell(compact).child(
-                    row()
-                        .id((name, team as usize))
-                        .h(dp(28.))
-                        .w_full()
-                        .justify_center()
-                        .rounded(dp(RADIUS_XS))
-                        .cursor_pointer()
-                        .gap(dp(3.))
-                        .hover(|s| s.bg(rgba(0xffffff10)))
-                        .when(active, |r| {
-                            r.child(text(
-                                if self.sort.descending { "↓" } else { "↑" },
-                                13.,
-                                GOLD,
-                            ))
-                        })
-                        .child(
-                            text(
-                                match stat {
-                                    Stat::Damage if !compact => "PLYR DMG",
-                                    Stat::BossDamage if !compact => "OBJ DMG",
-                                    _ => name,
-                                }
-                                .to_ascii_uppercase(),
-                                if compact { 11. } else { 12. },
-                                color,
-                            )
-                            .font_weight(FontWeight::BOLD),
-                        )
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.sort.toggle(stat);
-                            cx.notify();
-                        })),
-                )
-            }))
             .child(
-                text("ITEMS", 12., TEXT_SECONDARY)
+                row()
+                    .flex_none()
+                    .gap(layout.column_gap())
+                    .children(self.sort.columns().iter().map(|&(stat, name)| {
+                        let active = stat == self.sort.stat;
+                        let color = if active { TEXT } else { TEXT_SECONDARY };
+                        stat.cell(compact).child(
+                            row()
+                                .id((name, team as usize))
+                                .h(dp(28.))
+                                .w_full()
+                                .justify_center()
+                                .rounded(dp(RADIUS_XS))
+                                .cursor_pointer()
+                                .gap(dp(3.))
+                                .when(active, |r| r.bg(rgba(0xffffff0c)))
+                                .hover(|s| s.bg(rgba(0xffffff14)))
+                                .when(active, |r| {
+                                    r.child(text(
+                                        if self.sort.descending { "↓" } else { "↑" },
+                                        13.,
+                                        GOLD,
+                                    ))
+                                })
+                                .child(
+                                    text(
+                                        match stat {
+                                            Stat::Damage if !compact => "PLYR DMG",
+                                            Stat::BossDamage if !compact => "OBJ DMG",
+                                            _ => name,
+                                        }
+                                        .to_ascii_uppercase(),
+                                        layout.header_font(),
+                                        color,
+                                    )
+                                    .font_weight(FontWeight::BOLD),
+                                )
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.sort.toggle(stat);
+                                    cx.notify();
+                                })),
+                        )
+                    })),
+            )
+            .child(
+                text("ITEMS", layout.header_font(), TEXT_SECONDARY)
                     .font_weight(FontWeight::BOLD)
-                    .ml(dp(6.))
+                    .ml(layout.items_gap())
                     .w(dp(layout.items))
                     .flex_none(),
             )
@@ -489,26 +516,29 @@ impl Tracker {
                 None => hero_name(p.hero),
             };
             let player = row()
-                .font_family("Radiance")
-                .pr(dp(5.))
+                .pr(dp(if compact { 6. } else { 8. }))
                 .flex_1()
                 .min_w_0()
-                .gap(dp(if compact { 6. } else { 10. }))
-                .child(portrait(p.hero, true).size(dp((height - 4.).min(38.))))
+                .gap(dp(if compact { 7. } else { 10. }))
+                .child(
+                    portrait(p.hero, true)
+                        .size(dp(if compact { 32. } else { 36. }))
+                        .rounded(dp(RADIUS_XS))
+                        .object_fit(ObjectFit::Contain),
+                )
                 .child(
                     column()
                         .flex_1()
                         .min_w_0()
+                        .gap(dp(1.))
                         .child(
-                            text(
+                            ellipsis(
                                 name,
                                 if compact { 14. } else { 15. },
                                 if mine { GOLD } else { TEXT },
                             )
-                            .min_w_0()
-                            .overflow_hidden()
-                            .h(dp(18.))
-                            .line_height(dp(18.))
+                            .h(dp(if compact { 17. } else { 19. }))
+                            .line_height(dp(if compact { 17. } else { 19. }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .map(|name| {
                                 if mine || account == 0 {
@@ -525,15 +555,15 @@ impl Tracker {
                             }),
                         )
                         .child(
-                            ellipsis(subtitle, 13., MUTED)
-                                .h(dp(15.))
-                                .line_height(dp(15.)),
+                            ellipsis(subtitle, if compact { 12. } else { 13. }, MUTED)
+                                .h(dp(if compact { 14. } else { 15. }))
+                                .line_height(dp(if compact { 14. } else { 15. })),
                         ),
                 )
                 .when(show_you || p.award.is_some() || rank.is_some(), |r| {
                     r.child(
                         row()
-                            .gap(dp(4.))
+                            .gap(dp(5.))
                             .flex_none()
                             .when(show_you, |b| {
                                 b.child(styled_badge("YOU", BadgeTone::Identity))
@@ -546,10 +576,7 @@ impl Tracker {
                                 })
                             })
                             .when_some(rank, |b, rank| {
-                                b.child(rank_icon(
-                                    rank,
-                                    (height - 6.).min(if compact { 28. } else { 34. }),
-                                ))
+                                b.child(rank_icon(rank, if compact { 26. } else { 30. }))
                             }),
                     )
                 });
@@ -566,8 +593,9 @@ impl Tracker {
                 .w_full()
                 .flex_none()
                 .h(dp(height))
-                .border_t_1()
-                .border_color(rgb(BORDER_SUBTLE))
+                .when(index > 0, |r| {
+                    r.border_t_1().border_color(rgb(BORDER_SUBTLE))
+                })
                 .px(layout.padding())
                 .when(!mine, |r| {
                     r.bg(rgba((tint << 8) | if index % 2 == 0 { 13 } else { 5 }))
@@ -587,53 +615,57 @@ impl Tracker {
                         )
                 })
                 .child(player)
-                .child(build::bars(p, layout.peak))
-                .children(self.sort.columns().iter().map(|&(stat, _)| {
-                    let value = stat.value(p);
-                    let leader = stat.leads(value, game.players());
-                    let color = if value.is_none() || stat == Stat::Deaths {
-                        MUTED
-                    } else if leader {
-                        match stat {
-                            Stat::Souls => SOULS,
-                            Stat::Healing => WIN,
-                            Stat::Kills => LOSS,
-                            Stat::Assists => SAPPHIRE,
-                            Stat::Damage => AMBER,
-                            Stat::BossDamage => GOLD,
-                            _ => TEXT,
-                        }
-                    } else if mine {
-                        GOLD
-                    } else if stat == Stat::Souls {
-                        SOULS
-                    } else {
-                        TEXT_STAT
-                    };
-                    stat.cell(compact).child(
-                        text(number(value), if compact { 13. } else { 15. }, color)
-                            .when(leader || mine || stat == self.sort.stat, |v| {
-                                v.font_weight(FontWeight::BOLD)
-                            })
-                            .when(leader, |v| {
-                                v.relative().child(
-                                    icon("leader.svg", if compact { 9. } else { 11. }, color)
-                                        .absolute()
-                                        .top(dp(-4.))
-                                        .right(dp(if compact { -6. } else { -9. })),
-                                )
-                            }),
-                    )
-                }))
+                .child(build::bars(p, layout.peak).mr(dp(if compact { 4. } else { 6. })))
+                .child(
+                    row()
+                        .flex_none()
+                        .gap(layout.column_gap())
+                        .children(self.sort.columns().iter().map(|&(stat, _)| {
+                            let value = stat.value(p);
+                            let leader = stat.leads(value, game.players());
+                            let color = if value.is_none() || stat == Stat::Deaths {
+                                MUTED
+                            } else if leader {
+                                match stat {
+                                    Stat::Souls => SOULS,
+                                    Stat::Healing => WIN,
+                                    Stat::Kills => LOSS,
+                                    Stat::Assists => SAPPHIRE,
+                                    Stat::Damage => AMBER,
+                                    Stat::BossDamage => GOLD,
+                                    _ => TEXT,
+                                }
+                            } else if mine {
+                                GOLD
+                            } else if stat == Stat::Souls {
+                                SOULS
+                            } else {
+                                TEXT_STAT
+                            };
+                            stat.cell(compact).child(
+                                text(number(value), if compact { 13. } else { 15. }, color)
+                                    .when(leader || mine || stat == self.sort.stat, |v| {
+                                        v.font_weight(FontWeight::BOLD)
+                                    })
+                                    .when(leader, |v| {
+                                        v.relative().child(
+                                            icon("leader.svg", if compact { 9. } else { 11. }, color)
+                                                .absolute()
+                                                .top(dp(-4.))
+                                                .right(dp(if compact { -6. } else { -9. })),
+                                        )
+                                    }),
+                            )
+                        })),
+                )
                 .child(
                     build::items(p, layout.items, height, layout.slots, &self.builder.catalog)
-                        .ml(dp(6.)),
+                        .ml(layout.items_gap()),
                 )
         });
         column()
             .w_full()
             .flex_none()
-            .font_family("Jost")
             .bg(rgb(PANEL))
             .rounded(dp(RADIUS_MD))
             .overflow_hidden()
@@ -710,7 +742,7 @@ impl Tracker {
             .min_w_0()
             .min_h_0()
             .px(dp(if compact { 16. } else { 24. }))
-            .pb(dp(20.));
+            .pb(dp(22.));
         if self.detail == Detail::Heroes {
             return pane.child(analytics::dashboard(
                 &feed.book.games,
@@ -832,7 +864,8 @@ impl Tracker {
             row()
                 .w_full()
                 .justify_between()
-                .h(dp(60.))
+                .mt(dp(4.))
+                .h(dp(48.))
                 .flex_none()
                 .child(
                     row().gap(dp(14.)).child(heading("Scoreboard", 22.)).child(
@@ -889,7 +922,7 @@ impl Tracker {
                 ),
         )
         .child(self.scoreboard(feed, game, Team::Amber, layout, cx))
-        .child(div().flex_none().h(dp(13.)))
+        .child(div().flex_none().h(dp(16.)))
         .child(self.scoreboard(feed, game, Team::Sapphire, layout, cx))
     }
 }

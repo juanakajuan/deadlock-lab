@@ -130,10 +130,7 @@ def download_fonts():
         "reaver-bold.otf",
         "radiance-regular.otf",
         "radiance-semibold.otf",
-        "jost-regular.ttf",
-        "jost-medium.ttf",
-        "jost-semibold.ttf",
-        "jost-bold.ttf",
+        "radiance-bold.otf",
     ]:
         (ROOT / file).write_bytes(fetch(fonts[file]))
 

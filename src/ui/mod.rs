@@ -165,6 +165,107 @@ fn body(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
         .child(s.into())
 }
 
+struct EllipsisText(SharedString);
+
+impl IntoElement for EllipsisText {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for EllipsisText {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = style
+            .line_height
+            .to_pixels(font_size.into(), window.rem_size());
+        let text = self.0.clone();
+        let layout_id = window.request_measured_layout(
+            Style::default(),
+            move |known, available, window, cx| {
+                if text.is_empty() {
+                    return size(px(0.), line_height);
+                }
+                let mut runs = vec![style.to_run(text.len())];
+                let max_width = known.width.or(match available.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    _ => None,
+                });
+                let display = if let Some(width) = max_width {
+                    let mut wrapper = cx.text_system().line_wrapper(style.font(), font_size);
+                    wrapper.truncate_line(text.clone(), width, "…", &mut runs)
+                } else {
+                    text.clone()
+                };
+                let line = window
+                    .text_system()
+                    .shape_line(display, font_size, &runs, None);
+                size(line.width.ceil(), line_height)
+            },
+        );
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _state: &mut Self::RequestLayoutState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Self::PrepaintState {
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.0.is_empty() || bounds.size.width <= px(0.) {
+            return;
+        }
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = style
+            .line_height
+            .to_pixels(font_size.into(), window.rem_size());
+        let mut runs = vec![style.to_run(self.0.len())];
+        let mut wrapper = cx.text_system().line_wrapper(style.font(), font_size);
+        let display =
+            wrapper.truncate_line(self.0.clone(), bounds.size.width + px(0.5), "…", &mut runs);
+        let line = window
+            .text_system()
+            .shape_line(display, font_size, &runs, None);
+        let _ = line.paint(bounds.origin, line_height, window, cx);
+    }
+}
+
 fn ellipsis(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
     let lh = line_height_for(size);
     div()
@@ -173,9 +274,8 @@ fn ellipsis(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
         .h(lh)
         .text_color(rgb(color))
         .overflow_hidden()
-        .text_ellipsis()
         .min_w_0()
-        .child(s.into())
+        .child(EllipsisText(s.into()))
 }
 
 fn heading(s: impl Into<SharedString>, size: f32) -> Div {
