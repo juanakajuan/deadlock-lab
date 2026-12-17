@@ -190,13 +190,12 @@ fn top_heroes(games: &[Game], mode: Option<GameMode>, limit: usize) -> Vec<HeroS
 fn top_heroes_panel(
     heroes: &[HeroSummary],
     selected: Option<u32>,
-    short: bool,
+    compact: bool,
     cx: &Context<Tracker>,
 ) -> Div {
-    column().gap(dp(6.)).child(label("TOP HEROES")).child(
-        column()
-            .when(short, |c| c.flex_row())
-            .gap(dp(4.))
+    column().gap(dp(5.)).child(label("TOP HEROES")).child(
+        row()
+            .gap(dp(6.))
             .children(heroes.iter().map(|&hero| {
                 let active = selected == Some(hero.hero);
                 let rate_color = if hero.wins * 2 >= hero.games {
@@ -204,16 +203,16 @@ fn top_heroes_panel(
                 } else {
                     LOSS
                 };
-                row()
+                column()
                     .id(("top-hero", u64::from(hero.hero)))
                     .cursor_pointer()
-                    .when(short, |r| r.flex_1().justify_center())
+                    .flex_1()
                     .min_w_0()
-                    .h(dp(30.))
-                    .px(dp(if short { 4. } else { 8. }))
-                    .gap(dp(if short { 4. } else { 8. }))
+                    .px(dp(if compact { 6. } else { 7. }))
+                    .py(dp(5.))
+                    .gap(dp(3.))
                     .rounded(dp(RADIUS_SM))
-                    .bg(rgb(if active { GOLD_SURFACE } else { BG }))
+                    .bg(rgb(if active { GOLD_SURFACE } else { SURFACE }))
                     .border_1()
                     .border_color(rgb(if active { GOLD_BORDER } else { BORDER_SUBTLE }))
                     .hover(|s| s.bg(rgb(SURFACE_HOVER)))
@@ -222,35 +221,51 @@ fn top_heroes_panel(
                         v.filters_changed(cx);
                     }))
                     .child(
-                        portrait(hero.hero, true)
-                            .size(dp(22.))
-                            .rounded(dp(RADIUS_XS))
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .when(!short, |r| {
-                        r.child(
-                            ellipsis(hero_name(hero.hero), 13., TEXT)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .flex_1(),
-                        )
-                        .child(
-                            text(
-                                format!("{}–{}", hero.wins, hero.games - hero.wins),
-                                12.,
-                                MUTED,
+                        row()
+                            .min_w_0()
+                            .gap(dp(5.))
+                            .child(
+                                portrait(hero.hero, true)
+                                    .size(dp(18.))
+                                    .rounded(dp(RADIUS_XS))
+                                    .object_fit(ObjectFit::Contain),
                             )
-                            .flex_none(),
-                        )
-                    })
+                            .child(
+                                ellipsis(hero_name(hero.hero), 12., TEXT)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .flex_1(),
+                            ),
+                    )
                     .child(
-                        text(format!("{:.0}%", hero.win_rate()), 13., rate_color)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .w(dp(34.))
-                            .text_right()
-                            .flex_none(),
+                        row()
+                            .min_w_0()
+                            .gap(dp(4.))
+                            .child(
+                                text(
+                                    format!("{}–{}", hero.wins, hero.games - hero.wins),
+                                    11.,
+                                    MUTED,
+                                )
+                                .flex_none(),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                text(format!("{:.0}%", hero.win_rate()), 12., rate_color)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .flex_none(),
+                            ),
                     )
             })),
     )
+}
+
+fn match_count_label(visible: usize, total: usize) -> String {
+    let noun = if total == 1 { "match" } else { "matches" };
+    if visible == total {
+        format!("{total} {noun}")
+    } else {
+        format!("{visible} of {total} {noun}")
+    }
 }
 
 pub(super) struct SidebarCache {
@@ -381,7 +396,6 @@ impl Tracker {
         cx: &mut Context<Self>,
     ) -> Div {
         let games = &feed.book.games;
-        let rank = feed.book.ranks.get(&feed.account).copied();
         let data = cache.get_or_insert_with(|| SidebarCache::build(games, &self.filters));
         let now = data.now;
         let short = height < px(760.);
@@ -419,7 +433,9 @@ impl Tracker {
                         }))
                 }));
         let indices = Rc::clone(&data.indices);
-        let empty = indices.is_empty() && (!games.is_empty() || !self.filters.query.is_empty());
+        let visible_count = indices.len();
+        let total_count = games.len();
+        let empty = visible_count == 0 && (!games.is_empty() || !self.filters.query.is_empty());
         let content = if empty {
             column()
                 .flex_1()
@@ -486,8 +502,44 @@ impl Tracker {
                 column()
                     .gap(dp(if short { 7. } else { 10. }))
                     .px(dp(pad))
-                    .pt(dp(if short { 10. } else { 16. }))
-                    .pb(dp(10.))
+                    .pt(dp(if short { 10. } else { 14. }))
+                    .pb(dp(if short { 8. } else { 10. }))
+                    .border_b_1()
+                    .border_color(rgb(BORDER_SUBTLE))
+                    .flex_none()
+                    .child(heading("Match history", 22.))
+                    .when(!games.is_empty(), |c| {
+                        c.child(
+                            column()
+                                .px(dp(10.))
+                                .py(dp(if short { 7. } else { 9. }))
+                                .gap(dp(if short { 6. } else { 8. }))
+                                .rounded(dp(RADIUS_SM))
+                                .bg(rgb(SURFACE))
+                                .border_1()
+                                .border_color(rgb(BORDER_SUBTLE))
+                                .child(data.session.summary())
+                                .when(!data.recent.is_empty(), |card| {
+                                    card.child(div().w_full().h(dp(1.)).bg(rgb(BORDER_SUBTLE)))
+                                        .child(form(&data.recent))
+                                }),
+                        )
+                    })
+                    .when(!data.heroes.is_empty(), |c| {
+                        c.child(top_heroes_panel(
+                            &data.heroes,
+                            self.filters.hero,
+                            compact,
+                            cx,
+                        ))
+                    }),
+            )
+            .child(
+                column()
+                    .gap(dp(if short { 6. } else { 7. }))
+                    .px(dp(pad))
+                    .pt(dp(if short { 8. } else { 10. }))
+                    .pb(dp(if short { 8. } else { 10. }))
                     .border_b_1()
                     .border_color(rgb(BORDER_SUBTLE))
                     .flex_none()
@@ -495,35 +547,14 @@ impl Tracker {
                         row()
                             .justify_between()
                             .gap(dp(8.))
-                            .child(heading("Match history", 22.))
+                            .child(
+                                text(match_count_label(visible_count, total_count), 12., MUTED)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
                             .child(filter),
                     )
-                    .when_some(rank, |c, rank| {
-                        c.child(
-                            row()
-                                .gap(dp(10.))
-                                .px(dp(10.))
-                                .py(dp(if short { 5. } else { 7. }))
-                                .rounded(dp(RADIUS_SM))
-                                .bg(rgb(SURFACE))
-                                .border_1()
-                                .border_color(rgb(BORDER_SUBTLE))
-                                .child(rank_icon(rank, if short { 34. } else { 44. }))
-                                .child(
-                                    ellipsis(rank.label(), if short { 14. } else { 16. }, TEXT)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .flex_1(),
-                                )
-                                .child(label("RANK")),
-                        )
-                    })
-                    .when(!games.is_empty(), |c| c.child(data.session.summary()))
                     .child(modes)
-                    .child(self.search_controls(games, cx))
-                    .when(!data.recent.is_empty(), |c| c.child(form(&data.recent)))
-                    .when(!data.heroes.is_empty(), |c| {
-                        c.child(top_heroes_panel(&data.heroes, self.filters.hero, short, cx))
-                    }),
+                    .child(self.search_controls(games, cx)),
             )
             .child(content)
     }
@@ -644,7 +675,9 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, HeroSummary, HistoryFilters, Session, mode_options, top_heroes};
+    use super::{
+        Filter, HeroSummary, HistoryFilters, Session, match_count_label, mode_options, top_heroes,
+    };
     use crate::model::{Award, Game, GameMode, Outcome, Player, Team};
     use chrono::{Local, TimeZone};
 
@@ -1039,6 +1072,15 @@ mod tests {
                 games: 1,
             }]
         );
+    }
+
+    #[test]
+    fn match_count_label_formats_filtered_and_singular_counts() {
+        assert_eq!(match_count_label(0, 0), "0 matches");
+        assert_eq!(match_count_label(1, 1), "1 match");
+        assert_eq!(match_count_label(42, 42), "42 matches");
+        assert_eq!(match_count_label(5, 42), "5 of 42 matches");
+        assert_eq!(match_count_label(0, 1), "0 of 1 match");
     }
 
     #[test]
