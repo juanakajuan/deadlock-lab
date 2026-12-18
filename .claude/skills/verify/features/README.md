@@ -3,6 +3,8 @@
 Start each journey with [drive](../SKILL.md#launch) from a clean account dialog. Use the corresponding page for every entry point. Report failures by ID, command and missing prerequisite. Keep separate proof for each path.
 
 - [Account validation](validation.md) works without a published account.
+- [Hero build editor](builds.md) works without a published account (needs xclip to read back copied build codes).
+- [App scale settings](settings.md) works without a published account.
 - [Match history](history.md) requires published wins and losses.
 - [Scoreboard](scoreboard.md) requires a full match with distinct stats.
 - [Copy match ID](copy.md) also requires xclip.
