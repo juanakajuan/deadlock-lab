@@ -10,7 +10,7 @@ Start from the [live baseline](README.md#live-baseline) in History. Use a scored
 
 ## Bookmarks and notes
 
-1. **`bookmark`.** Click Bookmark beside the match number. Run `snap bookmarked` and check the button now reads Saved. Open Saved in the top bar. Run `snap saved` and compare the sidebar and header numbers with the original.
+1. **`bookmark`.** Click Bookmark beside the match number. Run `snap bookmarked` and check the button now reads Saved. Open Saved in the top bar (`word Saved 1` — once bookmarked, both the top bar tab and the match header button read `Saved`). Run `snap saved` and compare the sidebar and header numbers with the original.
 2. **`saved-timeline`.** Open Timeline in Saved. Run `snap savedtimeline`. Compare the chart and event times with timeline.png. Hero stats is only available in History.
 3. **`match-note`.** Click Add note. Check the match number in the editor. Run the following inside the baseline block:
 
