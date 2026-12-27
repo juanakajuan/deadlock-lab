@@ -109,3 +109,5 @@ Item icons, hero portraits, team emblems, the eye mark, cityscape, stat icons, a
 Cargo publication is disabled. Local packages include downloaded artwork and fonts; do not distribute them without permission.
 
 The build embeds the downloaded assets. To refresh them, run `.venv/bin/python scripts/assets.py` and rebuild.
+
+For replaying agent and verification failures, see the [agent eval guide](eval/README.md).
