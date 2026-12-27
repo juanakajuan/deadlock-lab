@@ -331,6 +331,16 @@ pub fn listed_scoreboard(id: u64, account: u32) -> Result<Option<Game>> {
         })
 }
 
+pub fn scoreboards(ids: &[u64], account: u32) -> Result<Vec<Game>> {
+    Ok(bulk::matches(ids, TIMEOUT)?
+        .into_iter()
+        .filter_map(|row| {
+            let id = row.match_id;
+            row.scoreboard(id, account).ok()?
+        })
+        .collect())
+}
+
 #[derive(Deserialize)]
 struct BulkPlayer {
     account_id: u32,

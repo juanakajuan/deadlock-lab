@@ -252,13 +252,20 @@ fn parse(rows: Vec<Value>) -> Vec<MatchInfo> {
         .collect()
 }
 
+fn none_found(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(ureq::Error::StatusCode(404)))
+}
+
 pub(super) fn matches(ids: &[u64], timeout: Duration) -> Result<Vec<MatchInfo>> {
     let query = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
     let path = format!(
         "matches/metadata?match_ids={query}&match_mode=ranked,unranked&include_info=false&include_player_info=false&extra_match_columns={MATCH_COLUMNS}&extra_player_columns={PLAYER_COLUMNS}&limit={}",
         ids.len()
     );
-    Ok(parse(get_within(&path, timeout)?))
+    match get_within(&path, timeout) {
+        Err(error) if none_found(&error) => Ok(Vec::new()),
+        rows => Ok(parse(rows?)),
+    }
 }
 
 #[cfg(test)]

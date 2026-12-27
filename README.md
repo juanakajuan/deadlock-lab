@@ -83,7 +83,7 @@ If you already use Deadlock API Ingest, the tracker also checks `$XDG_DATA_HOME/
 - Click a scoreboard column twice to reverse the order. A dash means the provider did not return that statistic.
 - **Cache unreadable** means the app has paused local match saves to protect the existing file. Restore access or move the affected account’s JSON file to a backup location, then restart the app.
 - Set `DEADLOCK_ACCOUNT` to override account selection at startup.
-- On Linux the app saves the selected account, recent matches, and player names in `$XDG_DATA_HOME/deadlock-lab`, or `~/.local/share/deadlock-lab` by default. It sends account and match IDs to [Deadlock API](https://api.deadlock-api.com/). It does not upload logs, access game memory, or modify Steam files.
+- On Linux the app saves the selected account, recent matches, and player names in `$XDG_DATA_HOME/deadlock-lab`, or `~/.local/share/deadlock-lab` by default. It sends account and match IDs to [Deadlock API](https://api.deadlock-api.com/). For your own account it downloads the scoreboards of recent matches in the background, 10 per request, so they open without waiting. It does not upload logs, access game memory, or modify Steam files.
 
 ## Verify
 
