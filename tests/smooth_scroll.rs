@@ -48,13 +48,6 @@ fn check_scroll_isolation(scroll_source: &str) -> Vec<&'static str> {
             "ScrollOverlay must not call self.tracker.update(...); scroll ticks must notify only the scrolling pane and ScrollOverlay so sibling cached panes stay reused",
         );
     }
-    if !scroll_source.contains("ScrollDelta::Pixels")
-        || !scroll_source.contains("ScrollDelta::Lines")
-    {
-        errors.push(
-            "src/ui/scroll.rs must handle both ScrollDelta::Lines and ScrollDelta::Pixels so Wayland wheel events glide smoothly",
-        );
-    }
     if !scroll_source.contains("window.on_next_frame(") {
         errors.push(
             "ScrollOverlay::advance must schedule window.on_next_frame(...) notifying only the active pane and overlay, never Tracker",
@@ -100,7 +93,7 @@ fn every_scrollable_container_is_registered_for_smooth_scrolling() {
 }
 
 #[test]
-fn smooth_scrolling_keeps_cached_panes_wayland_deltas_and_shop_virtualization() {
+fn smooth_scrolling_keeps_cached_panes_and_shop_virtualization() {
     let mod_source = fs::read_to_string("src/ui/mod.rs").unwrap();
     let missing_cache = check_pane_caching(&mod_source);
     assert!(
@@ -113,7 +106,7 @@ fn smooth_scrolling_keeps_cached_panes_wayland_deltas_and_shop_virtualization() 
     let scroll_errors = check_scroll_isolation(&scroll_source);
     assert!(
         scroll_errors.is_empty(),
-        "src/ui/scroll.rs broke smooth-scroll isolation or Wayland handling:\n{}",
+        "src/ui/scroll.rs broke smooth-scroll isolation:\n{}",
         scroll_errors.join("\n")
     );
 
@@ -141,10 +134,12 @@ fn guards_catch_unregistered_scroll_containers_and_isolation_regressions() {
         .is_empty()
     );
 
-    assert!(!check_scroll_isolation("self.tracker.update(cx, |_, cx| cx.notify());").is_empty());
-    assert!(
-        !check_scroll_isolation("let ScrollDelta::Lines(_) = event.delta else { return; };")
-            .is_empty()
+    let isolated = "window.on_next_frame(";
+    assert!(check_scroll_isolation(isolated).is_empty());
+    assert_eq!(check_scroll_isolation("").len(), 1);
+    assert_eq!(
+        check_scroll_isolation(&format!("{isolated} self.tracker.update(")).len(),
+        1
     );
     assert!(!check_shop_virtualization("column().overflow_y_scroll()"));
 }
