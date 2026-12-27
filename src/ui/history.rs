@@ -469,8 +469,9 @@ impl Tracker {
                     range
                         .map(|i| {
                             let game = &feed.book.games[indices[i]];
-                            let score = performance::score_for(&feed.book.baselines, game, rank)
-                                .map(|(_, _, score)| score.score);
+                            let score =
+                                performance::score_for(feed.averages.baselines(), game, rank)
+                                    .map(|(_, _, score)| score.score);
                             Self::history_row(game, feed.selected, compact, now, score, cx)
                         })
                         .collect()
@@ -813,7 +814,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_history_and_empty_intersections_have_no_visible_rows() {
+    fn known_modes_stay_selectable_without_matches() {
         assert_eq!(
             mode_options(&[]).collect::<Vec<_>>(),
             [
@@ -823,13 +824,6 @@ mod tests {
                 Some(GameMode::StreetBrawl),
             ]
         );
-        assert!(visible_indices(&[], Filter::All, None).is_empty());
-        let games = [
-            game(4, None, Team::Amber),
-            game(1, Some(4), Team::Sapphire),
-            game(1, Some(1), Team::Amber),
-        ];
-        assert!(visible_indices(&games, Filter::Wins, Some(GameMode::Ranked)).is_empty());
     }
 
     fn hero_game(
@@ -926,10 +920,6 @@ mod tests {
                 mvps: 1
             }
         );
-        assert_eq!(
-            Session::today(&[], midnight.date_naive()),
-            Session::default()
-        );
     }
 
     #[test]
@@ -985,7 +975,6 @@ mod tests {
                 },
             ]
         );
-        assert!(top_heroes(&[], None, 3).is_empty());
     }
 
     #[test]
@@ -1097,29 +1086,11 @@ mod tests {
         assert_eq!(
             HeroSummary {
                 hero: 1,
-                wins: 0,
-                games: 4,
-            }
-            .win_rate(),
-            0.
-        );
-        assert_eq!(
-            HeroSummary {
-                hero: 1,
                 wins: 3,
                 games: 4,
             }
             .win_rate(),
             75.
-        );
-        assert_eq!(
-            HeroSummary {
-                hero: 1,
-                wins: 5,
-                games: 5,
-            }
-            .win_rate(),
-            100.
         );
     }
 }

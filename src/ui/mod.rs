@@ -27,6 +27,7 @@ use std::{
 use gpui::{prelude::*, *};
 
 use crate::{
+    averages::Averages,
     feed::{Feed, SyncSource},
     local::{Local, account_id},
     model::{Award, Game, GameMode, Outcome, Rank, Team},
@@ -724,10 +725,14 @@ impl Tracker {
     }
 
     fn connect(&mut self, id: u32, cx: &mut Context<Self>) {
+        let averages = self
+            .feed
+            .take()
+            .map_or_else(|| Averages::load(&self.local), |feed| feed.averages);
         let (feed, rx) = if self.visits.is_empty() {
-            Feed::connect(id, &self.local)
+            Feed::connect(id, &self.local, averages)
         } else {
-            Feed::visit(id, &self.local)
+            Feed::visit(id, &self.local, averages)
         };
         self.view = View::History;
         self.saved = saved::Saved::load(&self.local, id);

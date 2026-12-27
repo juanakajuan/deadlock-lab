@@ -1,4 +1,6 @@
 mod api;
+mod averages;
+mod backoff;
 mod builds;
 mod feed;
 mod ingest;

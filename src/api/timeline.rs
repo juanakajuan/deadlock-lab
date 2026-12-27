@@ -25,9 +25,9 @@ pub(super) fn rows<'de, D: Deserializer<'de>, T: DeserializeOwned>(
 
 #[derive(Deserialize)]
 pub(super) struct Item {
-    item_id: u32,
-    game_time_s: u32,
-    sold_time_s: Option<u32>,
+    pub(super) item_id: u32,
+    pub(super) game_time_s: u32,
+    pub(super) sold_time_s: Option<u32>,
 }
 
 impl Line {
@@ -48,17 +48,17 @@ impl Line {
 
 #[derive(Deserialize)]
 pub(super) struct MidBoss {
-    destroyed_time_s: u32,
+    pub(super) destroyed_time_s: u32,
     #[serde(deserialize_with = "team")]
-    team_killed: Team,
+    pub(super) team_killed: Team,
 }
 
 #[derive(Deserialize)]
 pub(super) struct Objective {
-    destroyed_time_s: u32,
+    pub(super) destroyed_time_s: u32,
     #[serde(deserialize_with = "team")]
-    team: Team,
-    team_objective_id: u32,
+    pub(super) team: Team,
+    pub(super) team_objective_id: u32,
 }
 
 impl Objective {
@@ -77,7 +77,7 @@ impl Objective {
 
 impl MatchInfo {
     pub(super) fn timeline(&self, me: &Line) -> Vec<Moment> {
-        let duration = self.header.duration_s;
+        let duration = self.duration_s;
         let mut moments = Vec::new();
         let mut totals = BTreeMap::<u32, (usize, i64)>::new();
         for player in &self.players {

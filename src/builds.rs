@@ -204,8 +204,10 @@ mod tests {
 
     #[test]
     fn record_matches_hero_core_items_and_scored_games_only() {
-        let mut build = Build::default();
-        build.hero = 11;
+        let mut build = Build {
+            hero: 11,
+            ..Default::default()
+        };
         build.add(0, 100);
         build.add(2, 200);
         build.add(3, 300);
@@ -225,8 +227,10 @@ mod tests {
         assert_eq!(record.losses(), 1);
         assert_eq!(record.win_rate(), None);
 
-        let mut situational_only = Build::default();
-        situational_only.hero = 11;
+        let mut situational_only = Build {
+            hero: 11,
+            ..Default::default()
+        };
         situational_only.add(3, 300);
         assert_eq!(situational_only.record(&games).games, 0);
     }

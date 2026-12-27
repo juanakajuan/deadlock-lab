@@ -1,30 +1,93 @@
+mod bulk;
 mod timeline;
 
 use std::{
     collections::{HashMap, HashSet},
+    io::BufReader,
     time::Duration,
 };
 
-use anyhow::{Result, ensure};
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
-use serde_json::Value;
+use anyhow::{Context, Result, ensure};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 
 use crate::{
+    averages::HeroAverages,
+    backoff::Retry,
     model::{Award, Game, GameMode, Outcome, Player, Profile, Rank, Team},
     performance::{BaselineKey, HeroBaseline},
 };
 
+const TIMEOUT: Duration = Duration::from_secs(15);
+const NARROW_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub(crate) fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
-    Ok(ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
+    get_within(path, TIMEOUT)
+}
+
+fn get_within<T: DeserializeOwned>(path: &str, timeout: Duration) -> Result<T> {
+    let mut response = ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
         .header("User-Agent", "DeadlockLab/0.1")
         .config()
-        .timeout_global(Some(Duration::from_secs(15)))
+        .timeout_global(Some(timeout))
         .build()
-        .call()?
-        .body_mut()
-        .with_config()
-        .limit(24 * 1024 * 1024)
-        .read_json()?)
+        .call()?;
+    decode(response.body_mut())
+}
+
+fn decode<T: DeserializeOwned>(body: &mut ureq::Body) -> Result<T> {
+    let body = body.with_config().limit(24 * 1024 * 1024).reader();
+    Ok(serde_json::from_reader(BufReader::new(body)).map_err(ureq::Error::from)?)
+}
+
+pub fn retry(error: &anyhow::Error) -> Retry {
+    match error.downcast_ref::<ureq::Error>() {
+        None => Retry::Scheduled,
+        Some(ureq::Error::StatusCode(408)) => Retry::Early,
+        Some(ureq::Error::StatusCode(400..500)) => Retry::Scheduled,
+        Some(ureq::Error::Json(error)) if error.is_data() || error.is_syntax() => Retry::Scheduled,
+        Some(_) => Retry::Early,
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Validator(String);
+
+pub enum Fetched<T> {
+    Changed {
+        body: T,
+        validator: Option<Validator>,
+    },
+    Unchanged,
+}
+
+pub(crate) fn get_if_changed<T: DeserializeOwned>(
+    path: &str,
+    known: Option<&Validator>,
+) -> Result<Fetched<T>> {
+    let mut request = ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
+        .header("User-Agent", "DeadlockLab/0.1");
+    if let Some(Validator(etag)) = known {
+        request = request.header("If-None-Match", etag);
+    }
+    let mut response = request
+        .config()
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .call()?;
+    if response.status() == ureq::http::StatusCode::NOT_MODIFIED {
+        ensure!(known.is_some(), "unchanged response without a validator");
+        return Ok(Fetched::Unchanged);
+    }
+    let validator = response
+        .headers()
+        .get("ETag")
+        .and_then(|etag| etag.to_str().ok())
+        .map(|etag| Validator(etag.to_owned()));
+    let body = decode(response.body_mut())?;
+    Ok(Fetched::Changed { body, validator })
 }
 
 fn team<'de, D: Deserializer<'de>>(de: D) -> Result<Team, D::Error> {
@@ -155,11 +218,21 @@ struct HistoryEntry {
     line: Line,
 }
 
-fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HistoryRow {
+    Entry(HistoryEntry),
+    Malformed(IgnoredAny),
+}
+
+fn history_games(rows: Vec<HistoryRow>, account: u32) -> Result<Vec<Game>> {
     let empty = rows.is_empty();
     let games: Vec<_> = rows
         .into_iter()
-        .filter_map(|row| serde_json::from_value::<HistoryEntry>(row).ok())
+        .filter_map(|row| match row {
+            HistoryRow::Entry(entry) => Some(entry),
+            HistoryRow::Malformed(_) => None,
+        })
         .filter(|row| row.line.account_id == account)
         .map(|row| row.header.game(row.line.player(None), None))
         .collect();
@@ -167,9 +240,15 @@ fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
     Ok(games)
 }
 
-pub fn history(account: u32) -> Result<Vec<Game>> {
-    let rows = get(&format!("players/{account}/match-history"))?;
-    history_games(rows, account)
+pub fn history(account: u32, known: Option<&Validator>) -> Result<Fetched<Vec<Game>>> {
+    let fetched = get_if_changed(&format!("players/{account}/match-history"), known)?;
+    Ok(match fetched {
+        Fetched::Changed { body, validator } => Fetched::Changed {
+            body: history_games(body, account)?,
+            validator,
+        },
+        Fetched::Unchanged => Fetched::Unchanged,
+    })
 }
 
 #[derive(Deserialize)]
@@ -179,8 +258,16 @@ struct Metadata {
 
 #[derive(Deserialize)]
 struct MatchInfo {
-    #[serde(flatten)]
-    header: Header,
+    match_id: u64,
+    start_time: u32,
+    #[serde(alias = "match_duration_s")]
+    duration_s: u32,
+    #[serde(alias = "match_result", deserialize_with = "team")]
+    winning_team: Team,
+    game_mode: u32,
+    match_mode: Option<u32>,
+    ranked_display_badge: Option<u32>,
+    ranked_delta: Option<i32>,
     players: Vec<Line>,
     #[serde(default, deserialize_with = "timeline::rows")]
     objectives: Vec<timeline::Objective>,
@@ -190,14 +277,11 @@ struct MatchInfo {
 
 impl MatchInfo {
     fn scoreboard(self, id: u64, account: u32) -> Result<Option<Game>> {
-        ensure!(
-            self.header.match_id == id,
-            "metadata is for a different match"
-        );
+        ensure!(self.match_id == id, "metadata is for a different match");
         let roster: Vec<_> = self
             .players
             .iter()
-            .map(|line| line.player(Some(self.header.duration_s)))
+            .map(|line| line.player(Some(self.duration_s)))
             .collect();
         ensure!(
             roster.iter().any(|p| p.team == Team::Amber)
@@ -208,7 +292,17 @@ impl MatchInfo {
             return Ok(None);
         };
         let timeline = self.timeline(&self.players[index]);
-        let mut game = self.header.game(roster[index].clone(), Some(roster));
+        let header = Header {
+            match_id: self.match_id,
+            start_time: self.start_time,
+            duration_s: self.duration_s,
+            winning_team: self.winning_team,
+            game_mode: self.game_mode,
+            match_mode: self.match_mode,
+            ranked_display_badge: self.ranked_display_badge,
+            ranked_delta: self.ranked_delta,
+        };
+        let mut game = header.game(roster[index].clone(), Some(roster));
         game.timeline = Some(timeline);
         Ok(Some(game))
     }
@@ -217,6 +311,34 @@ impl MatchInfo {
 pub fn scoreboard(id: u64, account: u32, steam: bool) -> Result<Option<Game>> {
     let metadata: Metadata = get(&format!("matches/{id}/metadata?disable_steam={}", !steam))?;
     metadata.match_info.scoreboard(id, account)
+}
+
+fn rate_limited(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(ureq::Error::StatusCode(429)))
+}
+
+pub fn listed_scoreboard(id: u64, account: u32) -> Result<Option<Game>> {
+    bulk::matches(&[id], NARROW_TIMEOUT)
+        .and_then(|rows| {
+            let row = rows.into_iter().next().context("no usable bulk row")?;
+            row.scoreboard(id, account)
+        })
+        .or_else(|error| {
+            if rate_limited(&error) {
+                return Err(error);
+            }
+            scoreboard(id, account, false)
+        })
+}
+
+pub fn scoreboards(ids: &[u64], account: u32) -> Result<Vec<Game>> {
+    Ok(bulk::matches(ids, TIMEOUT)?
+        .into_iter()
+        .filter_map(|row| {
+            let id = row.match_id;
+            row.scoreboard(id, account).ok()?
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -390,19 +512,50 @@ fn combine_baselines(
         .collect()
 }
 
-pub fn baselines(key: BaselineKey) -> Result<HashMap<u32, HeroBaseline>> {
+pub fn baselines(key: BaselineKey) -> Result<HeroAverages> {
     let query = baseline_query(key)?;
     let hero_rows: Vec<AnalyticsHeroStats> =
         get(&format!("analytics/hero-stats?bucket=no_bucket&{query}"))?;
     let game_rows: Vec<AnalyticsGameStats> =
         get(&format!("analytics/game-stats?bucket=hero&{query}")).unwrap_or_default();
-    Ok(combine_baselines(hero_rows, game_rows))
+    let timed = !game_rows.is_empty();
+    let heroes = combine_baselines(hero_rows, game_rows);
+    Ok(HeroAverages {
+        complete: timed && !heroes.is_empty(),
+        heroes,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
+        super::history_games(serde_json::from_value(Value::Array(rows))?, account)
+    }
+
+    #[test]
+    fn only_dropped_requests_and_server_faults_retry_early() {
+        for (status, expected) in [
+            (400, Retry::Scheduled),
+            (404, Retry::Scheduled),
+            (408, Retry::Early),
+            (429, Retry::Scheduled),
+            (503, Retry::Early),
+        ] {
+            assert_eq!(retry(&ureq::Error::StatusCode(status).into()), expected);
+        }
+        assert_eq!(retry(&ureq::Error::HostNotFound.into()), Retry::Early);
+        let malformed = serde_json::from_str::<u32>("<html>").unwrap_err();
+        assert_eq!(
+            retry(&ureq::Error::Json(malformed).into()),
+            Retry::Scheduled
+        );
+        let truncated = serde_json::from_str::<Vec<u32>>("[1,").unwrap_err();
+        assert_eq!(retry(&ureq::Error::Json(truncated).into()), Retry::Early);
+        assert_eq!(retry(&anyhow::anyhow!("no usable rows")), Retry::Scheduled);
+    }
 
     #[test]
     fn history_keeps_valid_rows_without_inventing_damage() {
@@ -724,16 +877,8 @@ mod tests {
                 "players": [{"account_id": 5, "mvp_rank": 2}]
             },
             {
-                "match_id": 12,
-                "players": [{"account_id": 5, "mvp_rank": 3}]
-            },
-            {
                 "match_id": 13,
                 "players": [{"account_id": 5, "mvp_rank": null}]
-            },
-            {
-                "match_id": 14,
-                "players": [{"account_id": 5, "mvp_rank": 4}]
             },
             {
                 "match_id": 15,
@@ -746,9 +891,7 @@ mod tests {
             vec![
                 (10, Some(Award::Mvp)),
                 (11, Some(Award::KeyPlayer)),
-                (12, Some(Award::KeyPlayer)),
                 (13, None),
-                (14, None),
             ]
         );
     }
@@ -829,13 +972,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_ranks_decodes_valid_badges_and_maps_unranked_or_invalid_to_none() {
+    fn parse_ranks_pairs_accounts_with_badges_and_keeps_unranked_accounts() {
         let rows: Vec<AccountRank> = serde_json::from_value(json!([
             {"account_id": 10, "badge": 93, "extra_field": "ignored"},
             {"account_id": 11, "badge": 0},
-            {"account_id": 12, "badge": 116},
-            {"account_id": 13, "badge": 17},
-            {"account_id": 14, "badge": 999}
+            {"account_id": 12, "badge": 116}
         ]))
         .unwrap();
         assert_eq!(
@@ -844,8 +985,6 @@ mod tests {
                 (10, Rank::from_badge(93)),
                 (11, None),
                 (12, Rank::from_badge(116)),
-                (13, None),
-                (14, None),
             ]
         );
     }

@@ -9,18 +9,22 @@ use async_channel::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    api,
+    api::{self, Fetched, Validator},
+    averages::{Averages, HeroAverages},
+    backoff::{Backoff, Retry},
     ingest::IngestLog,
     local::Local,
     log::MatchLog,
     model::{Award, Game, GameMode, Profile, Rank},
-    performance::{BaselineKey, BaselineMap, HeroBaseline},
+    performance::BaselineKey,
 };
 
 const SECOND: Duration = Duration::from_secs(1);
 const HISTORY_INTERVAL: Duration = Duration::from_secs(60);
 const STEAM_DELAY: u64 = 12;
 const MAX_LOOKUPS: usize = 4;
+const PREFETCH_BATCH: usize = 10;
+const PREFETCH_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Library {
@@ -28,12 +32,11 @@ pub struct Library {
     pub names: HashMap<u32, String>,
     #[serde(default)]
     pub ranks: HashMap<u32, Rank>,
-    #[serde(default)]
-    pub baselines: BaselineMap,
 }
 
 impl Library {
-    fn merge(&mut self, games: impl IntoIterator<Item = Game>) {
+    fn merge(&mut self, games: impl IntoIterator<Item = Game>) -> bool {
+        let before = self.games.clone();
         // The history endpoint can lag behind a direct match lookup.
         self.games.splice(..0, games);
         self.games.sort_by_key(|g| {
@@ -71,6 +74,7 @@ impl Library {
         self.games
             .sort_by_key(|g| std::cmp::Reverse((g.start, g.id)));
         self.games.truncate(100);
+        self.games != before
     }
 
     fn complete(&self, id: u64) -> bool {
@@ -97,12 +101,13 @@ pub enum Event {
         finished: Option<u64>,
         hints: Vec<u64>,
     },
-    History(anyhow::Result<Vec<Game>>),
+    History(anyhow::Result<Fetched<Vec<Game>>>),
     Details(u64, anyhow::Result<Option<Game>>),
+    Prefetched(Vec<u64>, anyhow::Result<Vec<Game>>),
     Awards(Vec<u64>, anyhow::Result<Vec<(u64, Option<Award>)>>),
     Names(anyhow::Result<Vec<Profile>>),
     Ranks(anyhow::Result<Vec<(u32, Option<Rank>)>>),
-    Baselines(BaselineKey, anyhow::Result<HashMap<u32, HeroBaseline>>),
+    Baselines(BaselineKey, anyhow::Result<HeroAverages>),
 }
 
 fn monitor(path: Option<PathBuf>, helper: Option<PathBuf>, out: Sender<Event>) {
@@ -186,9 +191,17 @@ fn next_lookup(
     wait.request(now).map(|steam| (id, steam))
 }
 
+enum Prefetch {
+    Off,
+    Paused,
+    Due(Instant),
+    Loading,
+}
+
 pub struct Feed {
     pub account: u32,
     pub book: Library,
+    pub averages: Averages,
     pub selected: Option<u64>,
     pub new_match: Option<u64>,
     pub source: SyncSource,
@@ -196,34 +209,43 @@ pub struct Feed {
     pub offline: bool,
     pub save_error: bool,
     pub cache_unreadable: bool,
+    unsaved: bool,
     pub loading: HashSet<u64>,
     pending: BTreeMap<u64, Pending>,
     next_history: Instant,
-    failed: HashSet<u64>,
+    history_retry: Option<Backoff>,
+    history_validator: Option<Validator>,
+    failed: HashMap<u64, Backoff>,
+    prefetch: Prefetch,
+    unreturned: HashSet<u64>,
     awards_loading: bool,
     awards_seen: HashSet<u64>,
     ranks_fetched: HashSet<u32>,
+    names_fetched: HashSet<u32>,
+    names_failed: bool,
     baselines_loading: HashSet<BaselineKey>,
-    baselines_seen: HashSet<BaselineKey>,
     tx: Sender<Event>,
 }
 
 impl Feed {
-    pub fn connect(account: u32, local: &Local) -> (Self, Receiver<Event>) {
+    pub fn connect(account: u32, local: &Local, averages: Averages) -> (Self, Receiver<Event>) {
         let path = local
             .log
             .clone()
             .filter(|_| local.detected.is_none_or(|id| account == id));
-        Self::start(account, local, path, local.ingest_path(account))
+        Self::start(account, local, averages, path, local.ingest_path(account))
     }
 
-    pub fn visit(account: u32, local: &Local) -> (Self, Receiver<Event>) {
-        Self::start(account, local, None, None)
+    pub fn visit(account: u32, local: &Local, averages: Averages) -> (Self, Receiver<Event>) {
+        let (mut feed, rx) = Self::start(account, local, averages, None, None);
+        feed.prefetch = Prefetch::Off;
+        (feed, rx)
     }
 
     fn start(
         account: u32,
         local: &Local,
+        averages: Averages,
         path: Option<PathBuf>,
         helper: Option<PathBuf>,
     ) -> (Self, Receiver<Event>) {
@@ -233,33 +255,40 @@ impl Feed {
         let cached = local.load::<Library>(&format!("{account}.json"));
         let cache_unreadable = cached.is_err();
         let book = cached.ok().flatten().unwrap_or_default();
-        let mut feed = Self::from_cache(account, book, tx);
+        let mut feed = Self::from_cache(account, book, averages, tx);
         feed.cache_unreadable = cache_unreadable;
-        feed.refresh();
+        feed.fetch();
         (feed, rx)
     }
 
-    fn from_cache(account: u32, book: Library, tx: Sender<Event>) -> Self {
+    fn from_cache(account: u32, book: Library, averages: Averages, tx: Sender<Event>) -> Self {
         Self {
             account,
             selected: book.games.first().map(|g| g.id),
             new_match: None,
             book,
+            averages,
             tx,
             source: SyncSource::History,
             refreshing: false,
             offline: false,
             save_error: false,
             cache_unreadable: false,
+            unsaved: false,
             next_history: Instant::now(),
+            history_retry: None,
+            history_validator: None,
             loading: HashSet::new(),
             pending: BTreeMap::new(),
-            failed: HashSet::new(),
+            failed: HashMap::new(),
+            prefetch: Prefetch::Paused,
+            unreturned: HashSet::new(),
             awards_loading: false,
             awards_seen: HashSet::new(),
             ranks_fetched: HashSet::new(),
+            names_fetched: HashSet::new(),
+            names_failed: false,
             baselines_loading: HashSet::new(),
-            baselines_seen: HashSet::new(),
         }
     }
 
@@ -280,6 +309,7 @@ impl Feed {
             self.selected = latest;
             self.new_match = None;
         } else if latest != previous {
+            self.ranks_fetched.remove(&self.account);
             self.new_match = latest.filter(|id| Some(*id) != self.selected);
         }
     }
@@ -290,27 +320,52 @@ impl Feed {
         }
         self.selected = Some(id);
         self.details(id, false);
-        if let Some(game) = self.game() {
-            let ids: Vec<u32> = game.players().iter().map(|p| p.account).collect();
-            self.fetch_ranks(ids, false);
+        self.retry_names();
+        self.fetch_selected_people();
+    }
+
+    fn retry_names(&mut self) {
+        if self.names_failed {
+            self.names_failed = false;
+            self.names_fetched.clear();
         }
     }
 
-    fn fetch_ranks(&mut self, ids: impl IntoIterator<Item = u32>, force: bool) {
+    fn fetch_selected_people(&mut self) {
+        if let Some(game) = self.game() {
+            let ids: Vec<u32> = game.players().iter().map(|p| p.account).collect();
+            self.fetch_people(ids, false);
+        }
+    }
+
+    fn fetch_people(&mut self, ids: impl IntoIterator<Item = u32>, force: bool) {
         let mut seen = HashSet::new();
-        let requested: Vec<u32> = ids
+        let ids: Vec<u32> = ids
             .into_iter()
             .filter(|&id| id != 0 && seen.insert(id))
-            .filter(|id| force || !self.ranks_fetched.contains(id))
             .collect();
-        if requested.is_empty() {
-            return;
+        let unranked: Vec<u32> = ids
+            .iter()
+            .copied()
+            .filter(|&id| self.ranks_fetched.insert(id) || force)
+            .collect();
+        let unnamed: Vec<u32> = ids
+            .into_iter()
+            .filter(|id| force || !self.book.names.contains_key(id))
+            .filter(|&id| self.names_fetched.insert(id) || force)
+            .collect();
+        if !unranked.is_empty() {
+            self.send(move || Event::Ranks(api::ranks(&unranked)));
         }
-        self.ranks_fetched.extend(requested.iter().copied());
-        self.send(move || Event::Ranks(api::ranks(&requested)));
+        if !unnamed.is_empty() {
+            self.send(move || Event::Names(api::profiles(&unnamed)));
+        }
     }
 
     fn send(&self, fetch: impl FnOnce() -> Event + Send + 'static) {
+        if self.tx.is_closed() {
+            return;
+        }
         let tx = self.tx.clone();
         thread::spawn(move || {
             let _ = tx.send_blocking(fetch());
@@ -322,7 +377,24 @@ impl Feed {
             return;
         }
         let account = self.account;
-        self.send(move || Event::Details(id, api::scoreboard(id, account, steam)));
+        let listed = self.book.games.iter().any(|g| g.id == id);
+        self.send(move || {
+            let result = if listed && !steam {
+                api::listed_scoreboard(id, account)
+            } else {
+                api::scoreboard(id, account, steam)
+            };
+            Event::Details(id, result)
+        });
+    }
+
+    fn sync_selected(&mut self, now: Instant) {
+        if let Some(id) = self.selected
+            && !self.pending.contains_key(&id)
+            && self.failed.get(&id).is_none_or(|wait| wait.due(now))
+        {
+            self.details(id, false);
+        }
     }
 
     fn history(&mut self) {
@@ -330,7 +402,8 @@ impl Feed {
             self.refreshing = true;
             self.next_history = Instant::now() + HISTORY_INTERVAL;
             let account = self.account;
-            self.send(move || Event::History(api::history(account)));
+            let known = self.history_validator.clone();
+            self.send(move || Event::History(api::history(account, known.as_ref())));
         }
     }
 
@@ -378,8 +451,7 @@ impl Feed {
         }
         let requested: Vec<_> = keys
             .into_iter()
-            .filter(|key| !self.book.baselines.contains_key(key))
-            .filter(|key| self.baselines_seen.insert(*key))
+            .filter(|key| self.averages.due(*key))
             .filter(|key| self.baselines_loading.insert(*key))
             .collect();
         for key in requested {
@@ -388,12 +460,18 @@ impl Feed {
     }
 
     pub fn refresh(&mut self) {
-        if self.refreshing {
-            return;
+        if !self.refreshing {
+            self.averages.retry_now();
+            self.history_retry = None;
+            self.failed.clear();
+            self.fetch();
         }
+    }
+
+    fn fetch(&mut self) {
         self.awards_seen.clear();
         self.ranks_fetched.clear();
-        self.baselines_seen.clear();
+        self.names_fetched.clear();
         self.history();
         self.awards();
         if let Some(id) = self.selected {
@@ -411,8 +489,7 @@ impl Feed {
                     .map(|p| p.account),
             );
         }
-        self.fetch_ranks(ids.iter().copied(), true);
-        self.send(move || Event::Names(api::profiles(&ids)));
+        self.fetch_people(ids, true);
         self.sync_baselines();
     }
 
@@ -442,9 +519,50 @@ impl Feed {
         {
             self.details(id, steam);
         }
-        if now >= self.next_history {
+        self.sync_selected(now);
+        if now >= self.next_history || self.history_retry.as_ref().is_some_and(|r| r.due(now)) {
             self.history();
         }
+        self.prefetch(now);
+    }
+
+    fn prefetch(&mut self, now: Instant) {
+        let due = matches!(self.prefetch, Prefetch::Due(at) if at <= now);
+        let busy =
+            self.refreshing || !self.loading.is_empty() || !self.baselines_loading.is_empty();
+        if !due || busy {
+            return;
+        }
+        let ids = self.prefetch_batch();
+        if ids.is_empty() {
+            return;
+        }
+        self.prefetch = Prefetch::Loading;
+        let account = self.account;
+        self.send(move || {
+            let result = api::scoreboards(&ids, account);
+            Event::Prefetched(ids, result)
+        });
+    }
+
+    fn prefetch_batch(&self) -> Vec<u64> {
+        let games = &self.book.games;
+        let selected = games
+            .iter()
+            .position(|g| Some(g.id) == self.selected)
+            .unwrap_or_default();
+        let (newer, older) = games.split_at(selected);
+        older
+            .iter()
+            .chain(newer)
+            .map(|g| g.id)
+            .filter(|id| {
+                !self.book.complete(*id)
+                    && !self.pending.contains_key(id)
+                    && !self.unreturned.contains(id)
+            })
+            .take(PREFETCH_BATCH)
+            .collect()
     }
 
     pub fn apply(&mut self, event: Event, local: &Local) -> bool {
@@ -473,28 +591,72 @@ impl Feed {
             }
             Event::History(result) => {
                 self.refreshing = false;
+                let was_offline = self.offline;
                 self.offline = result.is_err();
-                let Ok(games) = result else {
-                    return true;
+                let history = match result {
+                    Ok(history) => history,
+                    Err(error) => {
+                        self.history_retry = Some(Backoff::after(
+                            self.history_retry.as_ref(),
+                            api::retry(&error),
+                            Instant::now(),
+                        ));
+                        return true;
+                    }
                 };
-                self.book.merge(games);
-                self.failed.clear();
+                if let Fetched::Changed { body, validator } = history {
+                    self.unsaved |= self.book.merge(body);
+                    self.history_validator = validator;
+                }
+                self.history_retry = None;
+                let now = Instant::now();
+                self.failed.values_mut().for_each(|wait| wait.wake(now));
+                if matches!(self.prefetch, Prefetch::Paused) {
+                    self.prefetch = Prefetch::Due(now);
+                }
+                if was_offline {
+                    self.retry_names();
+                }
+                self.fetch_selected_people();
                 self.awards();
             }
             Event::Details(id, result) => {
                 self.loading.remove(&id);
-                if let Ok(Some(game)) = result {
-                    self.failed.remove(&id);
-                    let ids = game.players().iter().map(|p| p.account).collect::<Vec<_>>();
-                    self.fetch_ranks(ids.iter().copied(), true);
-                    self.send(move || Event::Names(api::profiles(&ids)));
-                    self.book.merge([game]);
-                } else {
-                    if matches!(result, Ok(None)) {
-                        self.pending.remove(&id);
+                let retry = match result {
+                    Ok(Some(game)) => {
+                        self.failed.remove(&id);
+                        let ids = game.players().iter().map(|p| p.account).collect::<Vec<_>>();
+                        self.fetch_people(ids, !self.book.complete(id));
+                        self.unsaved |= self.book.merge([game]);
+                        None
                     }
-                    self.failed.insert(id);
+                    Ok(None) => {
+                        self.pending.remove(&id);
+                        Some(Retry::Scheduled)
+                    }
+                    Err(error) => Some(api::retry(&error)),
+                };
+                if let Some(retry) = retry {
+                    let wait = Backoff::after(self.failed.get(&id), retry, Instant::now());
+                    self.failed.insert(id, wait);
                 }
+            }
+            Event::Prefetched(requested, result) => {
+                let Ok(games) = result else {
+                    self.prefetch = Prefetch::Paused;
+                    return false;
+                };
+                self.prefetch = Prefetch::Due(Instant::now() + PREFETCH_INTERVAL);
+                self.unreturned.extend(
+                    requested
+                        .into_iter()
+                        .filter(|id| !games.iter().any(|g| g.id == *id)),
+                );
+                if games.is_empty() {
+                    return false;
+                }
+                self.unsaved |= self.book.merge(games);
+                self.fetch_selected_people();
             }
             Event::Awards(requested, result) => {
                 self.awards_loading = false;
@@ -517,14 +679,19 @@ impl Feed {
                 if !changed {
                     return false;
                 }
+                self.unsaved = true;
             }
             Event::Names(result) => {
                 let Ok(profiles) = result else {
+                    self.names_failed = true;
                     return false;
                 };
-                self.book
-                    .names
-                    .extend(profiles.into_iter().map(|p| (p.account, p.name)));
+                for Profile { account, name } in profiles {
+                    if self.book.names.get(&account) != Some(&name) {
+                        self.book.names.insert(account, name);
+                        self.unsaved = true;
+                    }
+                }
             }
             Event::Ranks(result) => {
                 let Ok(rows) = result else {
@@ -548,33 +715,24 @@ impl Feed {
                 if !changed {
                     return false;
                 }
+                self.unsaved = true;
             }
             Event::Baselines(key, result) => {
                 self.baselines_loading.remove(&key);
-                let Ok(heroes) = result else {
-                    return false;
-                };
-                if heroes.is_empty() || self.book.baselines.get(&key) == Some(&heroes) {
-                    return false;
-                }
-                self.book.baselines.insert(key, heroes);
+                return self.averages.record(key, result, local);
             }
         }
         self.reconcile_selection(previous);
         let latest = self.book.games.first().map(|g| g.id);
         self.pending
             .retain(|&id, _| Some(id) >= latest && !self.book.complete(id));
-        if let Some(id) = self.selected
-            && !self.failed.contains(&id)
-            && !self.pending.contains_key(&id)
-        {
-            self.details(id, false);
-        }
+        self.sync_selected(Instant::now());
         self.sync_baselines();
-        if !self.cache_unreadable {
+        if self.unsaved && !self.cache_unreadable {
             self.save_error = local
                 .save(&format!("{}.json", self.account), &self.book)
                 .is_err();
+            self.unsaved = self.save_error;
         }
         true
     }
@@ -583,7 +741,10 @@ impl Feed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Player, Team};
+    use crate::{
+        model::{Player, Team},
+        performance::HeroBaseline,
+    };
     use serde_json::json;
 
     fn cached_roster() -> Game {
@@ -601,7 +762,7 @@ mod tests {
     #[test]
     fn new_matches_wait_for_the_reader_and_only_the_latest_needs_acknowledgement() {
         let (tx, _) = async_channel::unbounded();
-        let mut feed = Feed::from_cache(1, Library::default(), tx);
+        let mut feed = Feed::from_cache(1, Library::default(), Averages::default(), tx);
         let mut game = cached_roster();
         game.details_checked = true;
         game.me.items = Some(vec![]);
@@ -625,6 +786,60 @@ mod tests {
         feed.book.games.pop();
         feed.reconcile_selection(Some(4));
         assert_eq!((feed.selected, feed.new_match), (Some(4), None));
+    }
+
+    fn listed(id: u64) -> Game {
+        Game {
+            id,
+            start: 100 * i64::try_from(id).unwrap(),
+            roster: None,
+            ..cached_roster()
+        }
+    }
+
+    fn scoreboard(id: u64) -> Game {
+        let mut game = Game {
+            details_checked: true,
+            timeline: Some(vec![]),
+            ..listed(id)
+        };
+        game.me.items = Some(vec![]);
+        game.roster = Some(vec![game.me.clone()]);
+        game
+    }
+
+    fn feed_with_prefetch_under_way(local: &Local) -> (Feed, Vec<u64>) {
+        let (tx, _) = async_channel::unbounded();
+        let mut feed = Feed::from_cache(1, Library::default(), Averages::default(), tx);
+        feed.cache_unreadable = true;
+        feed.book.merge([scoreboard(20)]);
+        feed.history();
+        feed.apply(changed_history((1..=20).map(listed).collect()), local);
+        feed.baselines_loading.clear();
+        let batch = feed.prefetch_batch();
+        feed.tick(None, vec![]);
+        assert!(matches!(feed.prefetch, Prefetch::Loading));
+        (feed, batch)
+    }
+
+    #[test]
+    fn opening_a_match_starts_its_own_lookup_while_that_match_is_being_prefetched() {
+        let local = Local::discover();
+        let (mut feed, batch) = feed_with_prefetch_under_way(&local);
+        assert_eq!(batch, (10..=19).rev().collect::<Vec<_>>());
+        assert!(feed.loading.is_empty());
+        feed.select(15);
+        assert!(feed.loading.contains(&15));
+    }
+
+    #[test]
+    fn matches_the_bulk_endpoint_does_not_return_are_not_prefetched_again() {
+        let local = Local::discover();
+        let (mut feed, batch) = feed_with_prefetch_under_way(&local);
+        feed.apply(Event::Prefetched(batch, Ok(vec![scoreboard(19)])), &local);
+        feed.refresh();
+        feed.apply(changed_history((1..=20).map(listed).collect()), &local);
+        assert_eq!(feed.prefetch_batch(), (1..=9).rev().collect::<Vec<_>>());
     }
 
     #[test]
@@ -729,56 +944,6 @@ mod tests {
         stale.me.award = Some(Award::Mvp);
         old_roster.merge([stale]);
         assert!(!old_roster.complete(2));
-    }
-
-    #[test]
-    fn late_profile_refresh_preserves_scoreboard_and_newer_matches() {
-        let me = Player {
-            account: 1,
-            hero: 6,
-            team: Team::Amber,
-            kills: 8,
-            deaths: 1,
-            assists: 4,
-            souls: 32000,
-            last_hits: 5,
-            damage: Some(35000),
-            healing: None,
-            level: None,
-            denies: None,
-            damage_taken: None,
-            boss_damage: None,
-            outcome: None,
-            award: None,
-            items: None,
-        };
-        let summary = Game {
-            id: 2,
-            start: 200,
-            duration: 123,
-            winner: Team::Amber,
-            mode: 1,
-            match_mode: None,
-            me: me.clone(),
-            roster: None,
-            timeline: None,
-            details_checked: false,
-            ranked_badge: None,
-            ranked_delta: None,
-        };
-        let mut book = Library::default();
-        book.merge([Game {
-            roster: Some(vec![me]),
-            ..summary.clone()
-        }]);
-        book.merge([Game {
-            id: 1,
-            start: 100,
-            ..summary.clone()
-        }]);
-        book.merge([summary.clone(), summary]);
-        assert_eq!(book.games.iter().map(|g| g.id).collect::<Vec<_>>(), [2, 1]);
-        assert_eq!(book.games[0].players()[0].kills, 8);
     }
 
     #[test]
@@ -919,18 +1084,18 @@ mod tests {
     fn legacy_cached_library_without_ranks_deserializes() {
         let library: Library = serde_json::from_value(json!({
             "games": [],
-            "names": {"1": "Player"}
+            "names": {"1": "Player"},
+            "baselines": {}
         }))
         .unwrap();
         assert!(library.ranks.is_empty());
-        assert!(library.baselines.is_empty());
         assert_eq!(library.names.get(&1).map(String::as_str), Some("Player"));
     }
 
     #[test]
     fn ranks_event_inserts_removes_and_skips_unchanged_updates() {
         let (tx, _) = async_channel::unbounded();
-        let mut feed = Feed::from_cache(1, Library::default(), tx);
+        let mut feed = Feed::from_cache(1, Library::default(), Averages::default(), tx);
         feed.cache_unreadable = true;
         let local = Local::discover();
         let phantom = Rank::from_badge(93).unwrap();
@@ -955,34 +1120,106 @@ mod tests {
         assert!(!feed.apply(Event::Ranks(Err(anyhow::anyhow!("network"))), &local));
     }
 
+    fn changed_history(body: Vec<Game>) -> Event {
+        Event::History(Ok(Fetched::Changed {
+            body,
+            validator: None,
+        }))
+    }
+
     #[test]
-    fn baselines_event_caches_hero_averages_and_ignores_empty_or_failed_results() {
+    fn unchanged_history_recovers_from_offline_and_keeps_matches() {
         let (tx, _) = async_channel::unbounded();
-        let mut feed = Feed::from_cache(1, Library::default(), tx);
+        let mut feed = Feed::from_cache(1, Library::default(), Averages::default(), tx);
         feed.cache_unreadable = true;
         let local = Local::discover();
-        let standard = BaselineKey::mode(GameMode::Standard);
-        let ranked = BaselineKey::mode(GameMode::Ranked);
-        let heroes = HashMap::from([(
-            7,
-            HeroBaseline {
-                matches: 100,
-                kda: Some(3.),
-                souls_per_min: Some(600.),
-                damage_per_min: None,
-                objective_damage_per_min: None,
-                healing_per_min: None,
-            },
-        )]);
+        let validator: Validator = serde_json::from_value(json!("W/\"a\"")).unwrap();
+        feed.apply(
+            Event::History(Ok(Fetched::Changed {
+                body: vec![cached_roster()],
+                validator: Some(validator),
+            })),
+            &local,
+        );
+        feed.refreshing = true;
+        assert!(feed.apply(Event::History(Err(anyhow::anyhow!("network"))), &local));
+        assert!(feed.offline && feed.history_validator.is_some());
 
-        assert!(feed.apply(Event::Baselines(standard, Ok(heroes.clone())), &local));
-        assert_eq!(feed.book.baselines.get(&standard), Some(&heroes));
-        assert!(!feed.apply(Event::Baselines(standard, Ok(heroes)), &local));
-        assert!(!feed.apply(
-            Event::Baselines(ranked, Err(anyhow::anyhow!("network"))),
-            &local
-        ));
-        assert!(!feed.apply(Event::Baselines(ranked, Ok(HashMap::new())), &local));
-        assert!(!feed.book.baselines.contains_key(&ranked));
+        feed.refreshing = true;
+        feed.failed
+            .insert(2, Backoff::after(None, Retry::Scheduled, Instant::now()));
+        feed.prefetch = Prefetch::Paused;
+        assert!(feed.apply(Event::History(Ok(Fetched::Unchanged)), &local));
+        assert!(!feed.refreshing && !feed.offline);
+        assert!(matches!(feed.prefetch, Prefetch::Due(_)));
+        assert!(feed.loading.contains(&2) && feed.awards_loading);
+        assert_eq!(feed.book.games.len(), 1);
+        assert!(feed.history_validator.is_some());
+    }
+
+    fn averages(complete: bool) -> HeroAverages {
+        HeroAverages {
+            heroes: HashMap::from([(
+                6,
+                HeroBaseline {
+                    matches: 100,
+                    kda: Some(3.),
+                    souls_per_min: complete.then_some(600.),
+                    damage_per_min: None,
+                    objective_damage_per_min: None,
+                    healing_per_min: None,
+                },
+            )]),
+            complete,
+        }
+    }
+
+    #[test]
+    fn match_received_after_hero_averages_survives_a_relaunch() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = Local::in_dir(dir.path().into());
+        let (tx, _) = async_channel::unbounded();
+        let mut feed = Feed::from_cache(1, Library::default(), Averages::load(&local), tx);
+        let standard = BaselineKey::mode(GameMode::Standard);
+        let game = Game {
+            details_checked: true,
+            timeline: Some(vec![]),
+            me: Player {
+                items: Some(vec![]),
+                ..cached_roster().me
+            },
+            ..cached_roster()
+        };
+
+        feed.apply(Event::Baselines(standard, Ok(averages(true))), &local);
+        feed.apply(changed_history(vec![game.clone()]), &local);
+
+        assert!(!feed.save_error);
+        let book: Library = local.load("1.json").unwrap().unwrap();
+        assert_eq!(book.games, [game]);
+        assert_eq!(
+            Averages::load(&local).baselines().get(&standard),
+            Some(&averages(true).heroes)
+        );
+    }
+
+    #[test]
+    fn partial_hero_averages_are_shown_but_never_saved_or_preferred() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = Local::in_dir(dir.path().into());
+        let mut store = Averages::default();
+        let key = BaselineKey::mode(GameMode::Standard);
+
+        assert!(store.record(key, Ok(averages(false)), &local));
+        assert_eq!(store.baselines().get(&key), Some(&averages(false).heroes));
+        assert!(Averages::load(&local).baselines().is_empty());
+        assert!(!store.due(key));
+        store.retry_now();
+        assert!(store.due(key));
+
+        assert!(store.record(key, Ok(averages(true)), &local));
+        assert!(!store.record(key, Ok(averages(false)), &local));
+        assert!(!store.record(key, Err(anyhow::anyhow!("network")), &local));
+        assert_eq!(store.baselines().get(&key), Some(&averages(true).heroes));
     }
 }

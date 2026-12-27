@@ -83,7 +83,7 @@ If you already use Deadlock API Ingest, the tracker also checks `$XDG_DATA_HOME/
 - Click a scoreboard column twice to reverse the order. A dash means the provider did not return that statistic.
 - **Cache unreadable** means the app has paused local match saves to protect the existing file. Restore access or move the affected account’s JSON file to a backup location, then restart the app.
 - Set `DEADLOCK_ACCOUNT` to override account selection at startup.
-- On Linux the app saves the selected account, recent matches, and player names in `$XDG_DATA_HOME/deadlock-lab`, or `~/.local/share/deadlock-lab` by default. It sends account and match IDs to [Deadlock API](https://api.deadlock-api.com/). It does not upload logs, access game memory, or modify Steam files.
+- On Linux the app saves the selected account, recent matches, and player names in `$XDG_DATA_HOME/deadlock-lab`, or `~/.local/share/deadlock-lab` by default. It sends account and match IDs to [Deadlock API](https://api.deadlock-api.com/). For your own account it downloads the scoreboards of recent matches in the background, 10 per request, so they open without waiting. It does not upload logs, access game memory, or modify Steam files.
 
 ## Verify
 
@@ -94,7 +94,7 @@ cargo clippy --locked --all-targets -- -D warnings
 
 Run `cargo test --locked --test no_comments` to check all Rust files under `src/`. The lint allows Rust docs, legal headers, issue and RFC links, and reviewed comments about external behavior. `tests/no_comments.rs` matches each reviewed comment by exact path and text.
 
-Run `cargo test --locked --test smooth_scroll` to check smooth-scrolling invariants across `src/ui/`. The guard ensures every scrollable pane is wired to `ScrollOverlay` and cached behind `AnyView::cached`, Wayland pixel-delta wheels stay supported, scroll ticks never invalidate the root view, and the Builds item shop stays virtualized with `uniform_list`.
+Run `cargo test --locked --test smooth_scroll` to check smooth-scrolling invariants across `src/ui/`. The guard ensures every scrollable pane is wired to `ScrollOverlay` and cached behind `AnyView::cached`, scroll ticks never invalidate the root view, and the Builds item shop stays virtualized with `uniform_list`.
 
 To test the direct lookup, set `DEADLOCK_ACCOUNT` and `DEADLOCK_MATCH` to your numeric account and a published match you played. Run `cargo test --locked without_profile_history -- --ignored`. The two tests simulate a console end event and an ingest update with a stale console. Both ignore profile history and check the live scoreboard. Neither measures the time Valve takes to publish a new match.
 

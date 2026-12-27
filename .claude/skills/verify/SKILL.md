@@ -40,7 +40,24 @@ Read clipboard contents only inside the private journey. Never inspect the deskt
 
 Read the [feature map](features/README.md). Use the validation command above or supply trusted Bash through the quoted stdin block. This executes shell code, not a sandbox. Prefer xdotool keys or `word Track 2` (second exact OCR word, the submit button). GPUI draws its own controls. If OCR misses a label, inspect the current full-size PNG and use `click X Y` at its window-relative center. Record the label and coordinates. Never guess or reuse desktop coordinates.
 
-After a failed journey the private display is gone. Inspect the saved frame and OCR output, then replay to the same state in a fresh journey. Recheck the current frame before clicking. For a missed zero, verify the single digit in typed.png before using Return. For a missed button, clicking the visible button is required even if Return already passed. The driver retries zero recognition at higher resolution and retries ambiguous OCR of Track account, Add note and Back on the same frame.
+After a failed `validation` or `stdin` journey the private display is gone. Inspect the saved frame and OCR output, then replay to the same state in a fresh journey. Recheck the current frame before clicking. For a missed zero, verify the single digit in typed.png before using Return. For a missed button, clicking the visible button is required even if Return already passed. The driver retries zero recognition at higher resolution and retries ambiguous OCR of Track account, Add note and Back on the same frame.
+
+### Keep the app open between steps
+
+To explore, or to add steps one at a time, start a session. Each `send` runs only the new step, so you don't replay the journey to reach the same screen:
+
+```sh
+session=$(.claude/skills/verify/drive start)
+.claude/skills/verify/drive send "$session" <<'BASH'
+word Builds
+expect_text builds 'Item shop'
+BASH
+.claude/skills/verify/drive stop "$session"
+```
+
+`start` builds the app and prints the evidence directory when the app is ready. `send` waits for the step to finish, prints its output and returns its exit status. A failed step leaves the session open. The app keeps its state between steps, but shell variables and functions do not carry over. Start another session after you rebuild. A session closes after 15 minutes without a step. Set `VERIFY_IDLE_SECONDS` to change this.
+
+Use `stdin` for the final proof, so that the whole journey passes from a clean launch.
 
 ## Evidence
 
@@ -54,4 +71,4 @@ On exit, failure or interrupt the helper stops only its child app and Xvfb and r
 
 ## Helpers
 
-[drive](drive) accepts `validation` (default) or `stdin`. Inside stdin use `snap before` for a PNG or `expect_text after 'Scoreboard'` to poll for visible text and save OCR. Give each state a unique name. Run `cargo test --locked` separately for Rust checks. Those tests do not drive GPUI.
+[drive](drive) accepts `validation` (default) or `stdin`. It also accepts `start`, `send` and `stop` for a [session](#keep-the-app-open-between-steps). Inside stdin or a sent step use `snap before` for a PNG or `expect_text after 'Scoreboard'` to poll for visible text and save OCR. Give each state a unique name. Run `cargo test --locked` separately for Rust checks. Those tests do not drive GPUI.
