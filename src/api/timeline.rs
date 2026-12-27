@@ -77,7 +77,7 @@ impl Objective {
 
 impl MatchInfo {
     pub(super) fn timeline(&self, me: &Line) -> Vec<Moment> {
-        let duration = self.header.duration_s;
+        let duration = self.duration_s;
         let mut moments = Vec::new();
         let mut totals = BTreeMap::<u32, (usize, i64)>::new();
         for player in &self.players {
