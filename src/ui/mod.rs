@@ -475,6 +475,7 @@ enum Detail {
     Compare,
     Timeline,
     Heroes,
+    Rank,
 }
 
 struct ReturnPoint {
