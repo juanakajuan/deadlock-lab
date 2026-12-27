@@ -28,6 +28,7 @@ if [[ -d $PWD/.audit/x/usr/bin ]]; then
     export VK_DRIVER_FILES="$PWD/.audit/x/usr/share/vulkan/icd.d/lvp_icd.json" TESSDATA_PREFIX="$PWD/.audit/x"
 fi
 export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/usr/share/vulkan/icd.d/lvp_icd.json}
+export LP_NUM_THREADS=${LP_NUM_THREADS:-0} OMP_THREAD_LIMIT=${OMP_THREAD_LIMIT:-1}
 [[ -r $VK_DRIVER_FILES ]] || { echo "Set VK_DRIVER_FILES to the Lavapipe ICD manifest"; exit 1; }
 data=$XDG_DATA_HOME/deadlock-lab
 Xvfb -displayfd 1 -nolisten tcp -screen 0 1440x1024x24 >"$scratch/display" 2>"$proof/x.log" &
