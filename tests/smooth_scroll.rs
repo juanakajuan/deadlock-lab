@@ -8,7 +8,7 @@ const SMOOTH_PANE_FILES: &[&str] = &[
     "src/ui/builder/plan.rs",
 ];
 
-const REVIEWED_POPUP_FILES: &[&str] = &["src/ui/search.rs", "src/ui/builder.rs"];
+const REVIEWED_POPUP_FILES: &[&str] = &["src/ui/menu.rs"];
 
 fn scan_scroll_containers(dir: &Path, violations: &mut Vec<String>) {
     for entry in fs::read_dir(dir).unwrap() {

@@ -1,14 +1,17 @@
 mod analytics;
 mod build;
 mod builder;
+mod focus;
 mod history;
 mod item;
+mod menu;
 mod saved;
 mod scoreboard;
 mod scroll;
 mod search;
 mod settings;
 mod timeline;
+use focus::{control, scrim};
 pub(crate) use settings::Scale;
 use settings::dp;
 
@@ -47,6 +50,7 @@ const SURFACE_ACTIVE: u32 = 0x393939;
 const BORDER_SUBTLE: u32 = 0x262626;
 const BORDER: u32 = 0x303030;
 const BORDER_STRONG: u32 = 0x414141;
+const BORDER_FIELD: u32 = 0x6b6a66;
 
 const TEXT: u32 = 0xeeede8;
 const BRAND: u32 = 0xf2e6cf;
@@ -65,6 +69,7 @@ const WIN: u32 = 0x86d8af;
 const WIN_BG: u32 = 0x283730;
 const LOSS: u32 = 0xf18c82;
 const LOSS_BG: u32 = 0x3c2c2b;
+const LOSS_BG_HOVER: u32 = 0x4d3634;
 const AMBER: u32 = 0xefb561;
 const AMBER_BG: u32 = 0x29241e;
 const SAPPHIRE: u32 = 0x94c2fb;
@@ -167,19 +172,15 @@ fn column() -> Div {
 }
 
 fn number(value: Option<u32>) -> String {
-    match value {
-        None => "—".into(),
-        Some(n) if n >= 1_000_000 => {
-            format!(
-                "{},{:03},{:03}",
-                n / 1_000_000,
-                (n / 1_000) % 1_000,
-                n % 1_000
-            )
-        }
-        Some(n) if n >= 1_000 => format!("{},{:03}", n / 1_000, n % 1_000),
-        Some(n) => n.to_string(),
+    value.map_or_else(|| "—".into(), |n| grouped(n.into()))
+}
+
+fn grouped(value: u64) -> String {
+    let mut digits = value.to_string();
+    for position in (1..digits.len()).rev().skip(2).step_by(3) {
+        digits.insert(position, ',');
     }
+    digits
 }
 
 fn line_height_for(size: f32) -> Rems {
@@ -341,8 +342,8 @@ fn styled_badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
         BadgeTone::Mvp => (GOLD, 0x4a3f29, 0x8a7449),
         BadgeTone::KeyPlayer => (0xd8c5a3, 0x322d26, 0x594e3d),
     };
-    text(label, 10., fg)
-        .line_height(dp(12.))
+    text(label, 11., fg)
+        .line_height(dp(13.))
         .font_weight(FontWeight::SEMIBOLD)
         .px(dp(5.))
         .py(dp(1.5))
@@ -370,20 +371,31 @@ fn icon(name: &'static str, size: f32, color: u32) -> Svg {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Arrow {
+    Down,
+    Left,
+    Up,
+    Right,
+}
+
+fn arrow(direction: Arrow, size: f32, color: u32) -> Svg {
+    let turns = f32::from(direction as u8) / 4.;
+    icon("arrow.svg", size, color).with_transformation(Transformation::rotate(percentage(turns)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonKind {
     Primary,
     Secondary,
+    Danger,
 }
 
 fn button(id: &'static str, kind: ButtonKind) -> Stateful<Div> {
-    let base = row()
-        .id(id)
-        .cursor_pointer()
+    let base = control(row().id(id))
         .justify_center()
         .gap(dp(8.))
         .px(dp(13.))
         .h(dp(34.))
-        .border_1()
         .rounded(dp(RADIUS_SM));
     match kind {
         ButtonKind::Primary => base
@@ -396,6 +408,11 @@ fn button(id: &'static str, kind: ButtonKind) -> Stateful<Div> {
             .border_color(rgb(BORDER_STRONG))
             .text_color(rgb(TEXT))
             .hover(|s| s.bg(rgb(SURFACE_CONTROL_HOVER))),
+        ButtonKind::Danger => base
+            .bg(rgb(LOSS_BG))
+            .border_color(rgb(LOSS))
+            .text_color(rgb(LOSS))
+            .hover(|s| s.bg(rgb(LOSS_BG_HOVER))),
     }
 }
 
@@ -518,14 +535,14 @@ impl Render for PaneView {
             let viewport = tracker.scale.viewport(window);
             let compact = viewport.width < px(COMPACT_WIDTH);
             match slot {
-                PaneSlot::Toolbar => tracker.toolbar(cx),
+                PaneSlot::Toolbar => tracker.toolbar(compact, cx),
                 PaneSlot::History => match tracker.feed.as_ref() {
                     Some(feed) => {
                         tracker.history(feed, compact, viewport.height, &mut cache.history, cx)
                     }
                     None => column().size_full(),
                 },
-                PaneSlot::Saved => tracker.saved_sidebar(cx),
+                PaneSlot::Saved => tracker.saved_sidebar(compact, cx),
                 PaneSlot::Details => match tracker.feed.as_ref() {
                     Some(feed) => {
                         let game = match tracker.view {
@@ -650,6 +667,8 @@ pub struct Tracker {
     feed: Option<Feed>,
     subscription: Option<Task<()>>,
     focus: FocusHandle,
+    dialog_focus: FocusHandle,
+    menu: menu::Menu,
     account: Option<AccountEntry>,
     account_save_error: bool,
     filters: HistoryFilters,
@@ -664,6 +683,8 @@ impl Tracker {
     pub fn new(local: Local, scale: Scale, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus);
+        cx.on_focus_lost(window, |v, window, _| window.focus(&v.focus))
+            .detach();
         let panes = PaneViews::new(cx);
         let mut tracker = Self {
             visits: Vec::new(),
@@ -671,6 +692,8 @@ impl Tracker {
             settings_open: false,
             scale_save_error: false,
             focus,
+            dialog_focus: cx.focus_handle(),
+            menu: menu::Menu::default(),
             builder: builder::Builder::new(&local),
             local,
             view: View::History,
@@ -842,6 +865,17 @@ impl Tracker {
             }
             return;
         }
+        if key.key == "tab" && !modified && !key.modifiers.alt {
+            self.move_focus(key.modifiers.shift, window, cx);
+            return;
+        }
+        if matches!(key.key.as_str(), "enter" | "space")
+            && !key.modifiers.modified()
+            && self.control_focused(window, cx)
+        {
+            return;
+        }
+        window.focus(&self.focus);
         if self.settings_open {
             if key.key == "escape" || key.key == "enter" {
                 self.settings_open = false;
@@ -868,6 +902,8 @@ impl Tracker {
             }
         } else if self.saved.dialog_open() {
             self.note_key(key, cx);
+        } else if self.menu_key(key, cx) {
+            return;
         } else if self.view == View::Builds {
             self.build_key(key, cx);
         } else if let Some(feed) = &mut self.feed {
@@ -910,23 +946,28 @@ impl Tracker {
         cx.notify();
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         row()
             .size_full()
-            .px(dp(20.))
+            .px(dp(if compact { 14. } else { 20. }))
             .bg(rgb(CHROME))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .gap(dp(12.))
-            .child(artwork("eye.png").size(dp(32.)))
+            .gap(dp(if compact { 8. } else { 12. }))
+            .child(artwork("eye.png").size(dp(32.)).flex_none())
             .map(|bar| {
                 if self.visits.is_empty() {
-                    bar.child(heading("Deadlock Lab", 24.).text_color(rgb(BRAND)))
+                    bar.child(
+                        heading("Deadlock Lab", 24.)
+                            .flex_none()
+                            .text_color(rgb(BRAND)),
+                    )
                 } else {
                     bar.child(
                         button("back", ButtonKind::Secondary)
                             .flex_none()
-                            .child(text("← Back", 14., TEXT))
+                            .child(arrow(Arrow::Left, 14., TEXT))
+                            .child(text("Back", 14., TEXT))
                             .on_click(cx.listener(|v, _, _, cx| v.back(cx))),
                     )
                 }
@@ -974,7 +1015,7 @@ impl Tracker {
             .child(div().flex_1())
             .when_some(self.feed.as_ref(), |bar, feed| {
                 let (color, status) = if self.account_save_error {
-                    (LOSS, "Account not saved".into())
+                    (LOSS, SharedString::from("Account not saved"))
                 } else if feed.cache_unreadable {
                     (LOSS, "Cache unreadable · Saving paused".into())
                 } else if feed.save_error {
@@ -982,7 +1023,7 @@ impl Tracker {
                 } else if feed.offline {
                     (LOSS, "History offline · Retrying".into())
                 } else if let Some(id) = feed.pending() {
-                    (GOLD, format!("#{id} · Waiting for stats"))
+                    (GOLD, format!("#{id} · Waiting for stats").into())
                 } else {
                     match feed.source {
                         SyncSource::Console => (WIN, "Game log active".into()),
@@ -1018,9 +1059,11 @@ impl Tracker {
                 })
                 .child(
                     row()
+                        .id("status")
                         .min_w_0()
                         .gap(dp(8.))
                         .mr(dp(4.))
+                        .tooltip(build::tip(vec![(status.clone(), TEXT)]))
                         .child(div().size(dp(8.)).flex_none().rounded_full().bg(rgb(color)))
                         .child(ellipsis(status, 13., MUTED)),
                 )
@@ -1046,11 +1089,10 @@ impl Tracker {
                             cx.notify();
                         })),
                 )
-                .child(divider().h(dp(20.)).mx(dp(4.)))
+                .when(!compact, |bar| bar.child(divider().h(dp(20.)).mx(dp(4.))))
                 .child(
-                    row()
-                        .id("profile")
-                        .cursor_pointer()
+                    control(row().id("profile"))
+                        .flex_none()
                         .gap(dp(8.))
                         .h(dp(40.))
                         .px(dp(8.))
@@ -1075,15 +1117,18 @@ impl Tracker {
                                 .font_weight(FontWeight::SEMIBOLD),
                         )
                         .when_some(rank, |r, rank| {
-                            r.child(
+                            r.child(if compact {
+                                rank_icon(rank, 32.).into_any_element()
+                            } else {
                                 rank_badge(rank, 32., 13.)
                                     .px(dp(8.))
                                     .py(dp(2.))
                                     .rounded(dp(RADIUS_XS))
                                     .bg(rgb(SURFACE_CONTROL))
                                     .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE)),
-                            )
+                                    .border_color(rgb(BORDER_SUBTLE))
+                                    .into_any_element()
+                            })
                         })
                         .child(icon("chevron.svg", 14., MUTED))
                         .on_click(cx.listener(|v, _, _, cx| {
@@ -1133,12 +1178,7 @@ impl Tracker {
                 .items_center()
                 .child(ellipsis(entry.input.clone(), 16., TEXT))
         };
-        row()
-            .absolute()
-            .inset_0()
-            .justify_center()
-            .bg(rgba(SCRIM))
-            .occlude()
+        scrim()
             .when(self.feed.is_some(), |r| {
                 r.on_mouse_down(
                     MouseButton::Left,
@@ -1149,16 +1189,7 @@ impl Tracker {
                 )
             })
             .child(
-                column()
-                    .w(dp(460.))
-                    .p(dp(24.))
-                    .gap(dp(18.))
-                    .rounded(dp(RADIUS_LG))
-                    .bg(rgb(PANEL))
-                    .border_1()
-                    .border_color(rgb(BORDER_STRONG))
-                    .shadow_lg()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                self.dialog(460.)
                     .child(
                         column()
                             .gap(dp(6.))
@@ -1208,15 +1239,12 @@ impl Tracker {
                     )
                     .when_some(self.local.detected, |c, id| {
                         c.child(
-                            row()
-                                .id("use-local")
-                                .cursor_pointer()
+                            control(row().id("use-local"))
                                 .justify_between()
                                 .px(dp(12.))
                                 .py(dp(9.))
                                 .rounded(dp(RADIUS_SM))
                                 .bg(rgb(GOLD_SURFACE))
-                                .border_1()
                                 .border_color(rgb(GOLD_BORDER))
                                 .hover(|s| s.bg(rgb(GOLD_SURFACE_HOVER)))
                                 .child(
@@ -1286,6 +1314,7 @@ impl Render for Tracker {
             .text_size(dp(15.))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .capture_any_mouse_down(cx.listener(|v, _, window, _| window.focus(&v.focus)))
             .child(self.panes.toolbar_cached())
             .map(|root| {
                 let content = match (self.view, self.feed.is_some()) {
@@ -1319,6 +1348,9 @@ impl Render for Tracker {
             })
             .when(self.saved.dialog_open(), |root| {
                 root.child(self.note_dialog(cx))
+            })
+            .when(self.view == View::Builds, |root| {
+                root.children(self.confirm_dialog(cx))
             })
             .map(|root| {
                 if self.settings_open {

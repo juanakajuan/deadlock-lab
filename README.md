@@ -76,7 +76,7 @@ If you already use Deadlock API Ingest, the tracker also checks `$XDG_DATA_HOME/
 ## Controls and storage
 
 - When you close the window, the app saves its size and whether it was maximized. The next time you open the app, it restores these settings.
-- **Up / Down** selects a match. **Ctrl+R** refreshes. Click the match number to copy it.
+- **Up / Down** selects a match. **Ctrl+R** refreshes. **Tab** and **Shift+Tab** move between controls, and **Enter** or **Space** activates the outlined one. In an open menu, use **Up / Down** and **Enter**. Click the match number to copy it.
 - Click another player's name on the scoreboard to see their match history. Select **Back** to return to the previous match. Your saved account stays the same. Local game log checks pause until you return.
 - Click a scoreboard column twice to reverse the order. A dash means the provider did not return that statistic.
 - **Cache unreadable** means the app has paused local match saves to protect the existing file. Restore access or move the affected account’s JSON file to a backup location, then restart the app.
@@ -95,6 +95,10 @@ Run `cargo test --locked --test no_comments` to check all Rust files under `src/
 Run `cargo test --locked --test smooth_scroll` to check smooth-scrolling invariants across `src/ui/`. The guard ensures every scrollable pane is wired to `ScrollOverlay` and cached behind `AnyView::cached`, Wayland pixel-delta wheels stay supported, scroll ticks never invalidate the root view, and the Builds item shop stays virtualized with `uniform_list`.
 
 To test the direct lookup, set `DEADLOCK_ACCOUNT` and `DEADLOCK_MATCH` to your numeric account and a published match you played. Run `cargo test --locked without_profile_history -- --ignored`. The two tests simulate a console end event and an ingest update with a stale console. Both ignore profile history and check the live scoreboard. Neither measures the time Valve takes to publish a new match.
+
+## Design
+
+[PRODUCT.md](PRODUCT.md) records who the app is for and its constraints. [DESIGN.md](DESIGN.md) records the visual system. Both follow the [Impeccable](https://github.com/pbakaus/impeccable) format. Read them before changing the interface.
 
 ## Artwork
 

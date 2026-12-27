@@ -2,8 +2,10 @@
 /.audit/
 /.venv/
 /assets/*
+!/assets/arrow.svg
 !/assets/chevron.svg
 !/assets/clock.svg
+!/assets/close.svg
 !/assets/copy.svg
 !/assets/crown.svg
 !/assets/refresh.svg

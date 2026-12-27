@@ -78,12 +78,7 @@ impl Tracker {
                     cx.notify();
                 }))
         });
-        row()
-            .absolute()
-            .inset_0()
-            .justify_center()
-            .bg(rgba(SCRIM))
-            .occlude()
+        scrim()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|v, _, _, cx| {
@@ -92,16 +87,7 @@ impl Tracker {
                 }),
             )
             .child(
-                column()
-                    .w(dp(440.))
-                    .p(dp(24.))
-                    .gap(dp(18.))
-                    .rounded(dp(RADIUS_LG))
-                    .bg(rgb(PANEL))
-                    .border_1()
-                    .border_color(rgb(BORDER_STRONG))
-                    .shadow_lg()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                self.dialog(440.)
                     .child(heading("Settings", 24.))
                     .child(
                         column()

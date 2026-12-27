@@ -55,7 +55,11 @@ fn advantage(moments: &[Moment], seconds: u32, compact: bool) -> Div {
         "Tied at every sample".into()
     } else {
         let (team, _) = leader_style(peak_lead);
-        format!("Largest lead · {team} +{peak} at {}", duration(peak_at))
+        format!(
+            "Largest lead · {team} +{} at {}",
+            grouped(peak),
+            duration(peak_at)
+        )
     };
     let half = if compact { 44. } else { 54. };
     let plot = div()
@@ -136,7 +140,7 @@ fn event_row(moment: &Moment, compact: bool) -> Div {
             let (team, color) = leader_style(*amber_lead);
             (
                 if *changed { "LEAD CHANGE" } else { "SOULS" },
-                format!("{team} +{} souls", amber_lead.unsigned_abs()),
+                format!("{team} +{} souls", grouped(amber_lead.unsigned_abs())),
                 color,
             )
         }

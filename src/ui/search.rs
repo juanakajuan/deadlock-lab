@@ -63,13 +63,12 @@ impl Tracker {
         self.filters_changed(cx);
     }
 
-    pub(super) fn search_controls(&self, games: &[Game], cx: &Context<Self>) -> Div {
+    pub(super) fn search_controls(&self, cx: &Context<Self>) -> Div {
         let editing = self.filters.focus == Focus::Query;
         let open = self.filters.focus == Focus::Heroes;
         let hero = self.filters.hero;
         let query = &self.filters.query;
-        let field = row()
-            .id("history-search")
+        let field = control(row().id("history-search"))
             .flex_1()
             .min_w_0()
             .h(dp(30.))
@@ -78,8 +77,7 @@ impl Tracker {
             .rounded(dp(RADIUS_SM))
             .cursor_text()
             .bg(rgb(BG))
-            .border_1()
-            .border_color(rgb(if editing { GOLD_BORDER } else { BORDER_STRONG }))
+            .border_color(rgb(if editing { GOLD } else { BORDER_FIELD }))
             .on_click(cx.listener(|v, _, _, cx| {
                 v.filters.focus = Focus::Query;
                 cx.notify();
@@ -102,12 +100,10 @@ impl Tracker {
                 field
                     .child(ellipsis(query.clone(), 13., TEXT).flex_1())
                     .child(
-                        row()
-                            .id("clear-search")
-                            .cursor_pointer()
+                        control(row().id("clear-search"))
                             .h_full()
                             .px(dp(3.))
-                            .child(text("×", 16., MUTED))
+                            .child(icon("close.svg", 13., MUTED))
                             .on_click(cx.listener(|v, _, _, cx| {
                                 cx.stop_propagation();
                                 v.filters.query.clear();
@@ -133,7 +129,7 @@ impl Tracker {
             .child(icon("chevron.svg", 12., MUTED))
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.filters.focus = if open { Focus::None } else { Focus::Heroes };
-                cx.notify();
+                v.menu_opened(cx);
             }));
         row()
             .relative()
@@ -141,63 +137,29 @@ impl Tracker {
             .child(field)
             .child(picker)
             .when(open, |controls| {
-                controls.child(deferred(self.hero_menu(games, cx)))
+                controls.child(deferred(self.menu_panel(190., cx).top(dp(34.)).right_0()))
             })
     }
 
-    fn hero_menu(&self, games: &[Game], cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn hero_filter_entries(&self) -> Option<Vec<menu::Entry>> {
+        if self.filters.focus != Focus::Heroes {
+            return None;
+        }
+        let games = &self.feed.as_ref()?.book.games;
         let mut heroes: Vec<_> = games.iter().map(|game| game.me.hero).collect();
         heroes.sort_unstable();
         heroes.dedup();
         heroes.sort_by_cached_key(|&id| hero_name(id));
-        column()
-            .id("hero-options")
-            .absolute()
-            .top(dp(34.))
-            .right_0()
-            .w(dp(172.))
-            .max_h(dp(240.))
-            .p(dp(4.))
-            .rounded(dp(RADIUS_SM))
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(rgb(BORDER_STRONG))
-            .shadow_lg()
-            .occlude()
-            .overflow_y_scroll()
-            .on_mouse_down_out(cx.listener(|v, _, _, cx| {
-                v.filters.focus = Focus::None;
-                cx.notify();
-            }))
-            .children(
-                std::iter::once(None)
-                    .chain(heroes.into_iter().map(Some))
-                    .map(|hero| {
-                        let name = hero.map(hero_name).unwrap_or_else(|| "All heroes".into());
-                        row()
-                            .id(("hero-option", hero.map_or(0, |id| u64::from(id) + 1)))
-                            .h(dp(30.))
-                            .flex_none()
-                            .px(dp(7.))
-                            .gap(dp(7.))
-                            .cursor_pointer()
-                            .rounded(dp(RADIUS_XS))
-                            .when(hero == self.filters.hero, |r| r.bg(rgb(GOLD_SURFACE)))
-                            .hover(|s| s.bg(rgb(SURFACE_HOVER)))
-                            .when_some(hero, |r, id| {
-                                r.child(
-                                    portrait(id, true)
-                                        .size(dp(22.))
-                                        .object_fit(ObjectFit::Contain),
-                                )
-                            })
-                            .child(ellipsis(name, 13., TEXT))
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                v.filters.focus = Focus::None;
-                                v.filters.hero = hero;
-                                v.filters_changed(cx);
-                            }))
-                    }),
-            )
+        Some(
+            std::iter::once(None)
+                .chain(heroes.into_iter().map(Some))
+                .map(|hero| menu::Entry {
+                    choice: menu::Choice::FilterHero(hero),
+                    hero,
+                    title: hero.map(hero_name).unwrap_or_else(|| "All heroes".into()),
+                    selected: hero == self.filters.hero,
+                })
+                .collect(),
+        )
     }
 }

@@ -391,21 +391,12 @@ impl Tracker {
             Dialog::Edit(game, draft) => (game.id, "Match note", "Save", Some(draft)),
             Dialog::Remove(id) => (*id, "Remove bookmark?", "Remove", None),
         };
-        let mut panel = column()
-            .w(dp(500.))
-            .p(dp(22.))
-            .gap(dp(16.))
-            .rounded(dp(RADIUS_LG))
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(rgb(BORDER_STRONG))
-            .shadow_lg()
-            .child(
-                row()
-                    .justify_between()
-                    .child(heading(title, 22.))
-                    .child(label(format!("MATCH #{id}"))),
-            );
+        let mut panel = self.dialog(500.).child(
+            row()
+                .justify_between()
+                .child(heading(title, 22.))
+                .child(label(format!("MATCH #{id}"))),
+        );
         if let Some(draft) = draft {
             let mut content = draft.text.clone();
             if !draft.all {
@@ -421,7 +412,7 @@ impl Tracker {
                             .p(dp(12.))
                             .rounded(dp(RADIUS_SM))
                             .border_1()
-                            .border_color(rgb(GOLD_BORDER))
+                            .border_color(rgb(GOLD))
                             .bg(rgb(BG))
                             .overflow_hidden()
                             .child(
@@ -462,49 +453,47 @@ impl Tracker {
                 LOSS,
             ));
         }
-        row()
-            .absolute()
-            .inset_0()
-            .justify_center()
-            .bg(rgba(SCRIM))
-            .occlude()
-            .child(
-                panel.child(
-                    row()
-                        .gap(dp(8.))
-                        .when(draft.is_some(), |r| {
-                            r.child(
-                                button("paste-note", ButtonKind::Secondary)
-                                    .child(text("Paste", 14., TEXT))
-                                    .on_click(cx.listener(|v, _, _, cx| v.paste_note(cx))),
-                            )
-                        })
-                        .child(div().flex_1())
-                        .child(
-                            button("cancel-note", ButtonKind::Secondary)
-                                .child(text("Cancel", 14., TEXT))
-                                .on_click(cx.listener(|v, _, _, cx| {
-                                    v.saved.dialog = None;
-                                    cx.notify();
-                                })),
+        scrim().child(
+            panel.child(
+                row()
+                    .gap(dp(8.))
+                    .when(draft.is_some(), |r| {
+                        r.child(
+                            button("paste-note", ButtonKind::Secondary)
+                                .child(text("Paste", 14., TEXT))
+                                .on_click(cx.listener(|v, _, _, cx| v.paste_note(cx))),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        button("cancel-note", ButtonKind::Secondary)
+                            .child(text("Cancel", 14., TEXT))
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.saved.dialog = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        button(
+                            "confirm-note",
+                            if draft.is_some() {
+                                ButtonKind::Primary
+                            } else {
+                                ButtonKind::Danger
+                            },
                         )
                         .child(
-                            button("confirm-note", ButtonKind::Primary)
-                                .when(draft.is_none(), |b| {
-                                    b.bg(rgb(LOSS_BG)).border_color(rgb(LOSS))
-                                })
-                                .child(
-                                    text(action, 14., if draft.is_some() { GOLD } else { LOSS })
-                                        .font_weight(FontWeight::SEMIBOLD),
-                                )
-                                .on_click(cx.listener(|v, _, _, cx| {
-                                    v.saved.confirm(&v.local);
-                                    v.reset_details(cx);
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-            )
+                            text(action, 14., if draft.is_some() { GOLD } else { LOSS })
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.saved.confirm(&v.local);
+                            v.reset_details(cx);
+                            cx.notify();
+                        })),
+                    ),
+            ),
+        )
     }
 
     pub(super) fn saved_empty(&self) -> Div {
@@ -529,8 +518,9 @@ impl Tracker {
             .child(body(hint, 14., MUTED))
     }
 
-    pub(super) fn saved_sidebar(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn saved_sidebar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let count = self.saved.entries.len();
+        let pad = if compact { 14. } else { 20. };
         let list = uniform_list(
             "saved-list",
             count,
@@ -541,7 +531,7 @@ impl Tracker {
         .track_scroll(self.saved.scroll.clone())
         .flex_1()
         .min_h_0()
-        .px(dp(14.))
+        .px(dp(pad))
         .pb(dp(12.));
         column()
             .size_full()
@@ -550,8 +540,8 @@ impl Tracker {
             .border_color(rgb(BORDER))
             .child(
                 row()
-                    .px(dp(16.))
-                    .py(dp(20.))
+                    .px(dp(pad))
+                    .py(dp(14.))
                     .justify_between()
                     .child(heading("Saved matches", 22.))
                     .child(label(count.to_string())),

@@ -251,10 +251,8 @@ impl Tracker {
             )
             .child(divider().h(dp(12.)))
             .child(ellipsis(when, 14., MUTED));
-        let copy = row()
-            .id("copy")
+        let copy = control(row().id("copy"))
             .gap(dp(6.))
-            .cursor_pointer()
             .px(dp(6.))
             .ml(dp(-6.))
             .py(dp(3.))
@@ -332,7 +330,7 @@ impl Tracker {
                 column()
                     .size_full()
                     .px(dp(pad))
-                    .py(dp(18.))
+                    .py(dp(16.))
                     .items_start()
                     .child(
                         column()
@@ -353,7 +351,7 @@ impl Tracker {
                                     .items_end()
                                     .gap(dp(14.))
                                     .child(
-                                        heading(game.outcome(), 40.).text_color(rgb(game.tint())),
+                                        heading(game.outcome(), 36.).text_color(rgb(game.tint())),
                                     )
                                     .child(divider().h(dp(24.)).mb(dp(4.)).bg(rgb(BORDER_STRONG)))
                                     .child(
@@ -439,51 +437,50 @@ impl Tracker {
                             ),
                     ),
             )
-            .child(
-                row()
-                    .flex_none()
-                    .gap(layout.column_gap())
-                    .children(self.sort.columns().iter().map(|&(stat, name)| {
-                        let active = stat == self.sort.stat;
-                        let color = if active { TEXT } else { TEXT_SECONDARY };
-                        stat.cell(compact).child(
-                            row()
-                                .id((name, team as usize))
-                                .h(dp(28.))
-                                .w_full()
-                                .justify_center()
-                                .rounded(dp(RADIUS_XS))
-                                .cursor_pointer()
-                                .gap(dp(3.))
-                                .when(active, |r| r.bg(rgba(0xffffff0c)))
-                                .hover(|s| s.bg(rgba(0xffffff14)))
-                                .when(active, |r| {
-                                    r.child(text(
-                                        if self.sort.descending { "↓" } else { "↑" },
-                                        13.,
-                                        GOLD,
-                                    ))
-                                })
-                                .child(
-                                    text(
-                                        match stat {
-                                            Stat::Damage if !compact => "PLYR DMG",
-                                            Stat::BossDamage if !compact => "OBJ DMG",
-                                            _ => name,
-                                        }
-                                        .to_ascii_uppercase(),
-                                        layout.header_font(),
-                                        color,
-                                    )
-                                    .font_weight(FontWeight::BOLD),
+            .child(row().flex_none().gap(layout.column_gap()).children(
+                self.sort.columns().iter().map(|&(stat, name)| {
+                    let active = stat == self.sort.stat;
+                    let color = if active { TEXT } else { TEXT_SECONDARY };
+                    stat.cell(compact).child(
+                        control(row().id((name, team as usize)))
+                            .h(dp(28.))
+                            .w_full()
+                            .justify_center()
+                            .rounded(dp(RADIUS_XS))
+                            .gap(dp(3.))
+                            .when(active, |r| r.bg(rgba(0xffffff0c)))
+                            .hover(|s| s.bg(rgba(0xffffff14)))
+                            .when(active, |r| {
+                                r.child(arrow(
+                                    if self.sort.descending {
+                                        Arrow::Down
+                                    } else {
+                                        Arrow::Up
+                                    },
+                                    11.,
+                                    GOLD,
+                                ))
+                            })
+                            .child(
+                                text(
+                                    match stat {
+                                        Stat::Damage if !compact => "PLYR DMG",
+                                        Stat::BossDamage if !compact => "OBJ DMG",
+                                        _ => name,
+                                    }
+                                    .to_ascii_uppercase(),
+                                    layout.header_font(),
+                                    color,
                                 )
-                                .on_click(cx.listener(move |v, _, _, cx| {
-                                    v.sort.toggle(stat);
-                                    cx.notify();
-                                })),
-                        )
-                    })),
-            )
+                                .font_weight(FontWeight::BOLD),
+                            )
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.sort.toggle(stat);
+                                cx.notify();
+                            })),
+                    )
+                }),
+            ))
             .child(
                 text("ITEMS", layout.header_font(), TEXT_SECONDARY)
                     .font_weight(FontWeight::BOLD)
@@ -558,6 +555,11 @@ impl Tracker {
                                 } else {
                                     name.id(("player", u64::from(account)))
                                         .cursor_pointer()
+                                        .tab_index(0)
+                                        .focus(|s| s.text_color(rgb(GOLD)).underline())
+                                        .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                            window.prevent_default();
+                                        })
                                         .hover(|s| s.text_color(rgb(GOLD)).underline())
                                         .on_click(
                                             cx.listener(move |v, _, _, cx| v.visit(account, cx)),
@@ -616,60 +618,48 @@ impl Tracker {
                 .when(mine, |r| {
                     r.bg(rgb(GOLD_SURFACE))
                         .hover(|s| s.bg(rgb(GOLD_SURFACE_HOVER)))
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .h_full()
-                                .w(dp(3.))
-                                .bg(rgb(GOLD)),
-                        )
                 })
                 .child(player)
                 .child(build::bars(p, layout.peak).mr(dp(if compact { 4. } else { 6. })))
-                .child(
-                    row()
-                        .flex_none()
-                        .gap(layout.column_gap())
-                        .children(columns.iter().enumerate().map(|(col, &(stat, _))| {
-                            let value = stat.value(p);
-                            let leader = value.is_some() && value == leaders[col];
-                            let color = if value.is_none() || stat == Stat::Deaths {
-                                MUTED
-                            } else if leader {
-                                match stat {
-                                    Stat::Souls => SOULS,
-                                    Stat::Healing => WIN,
-                                    Stat::Kills => LOSS,
-                                    Stat::Assists => SAPPHIRE,
-                                    Stat::Damage => AMBER,
-                                    Stat::BossDamage => GOLD,
-                                    _ => TEXT,
-                                }
-                            } else if mine {
-                                GOLD
-                            } else if stat == Stat::Souls {
-                                SOULS
-                            } else {
-                                TEXT_STAT
-                            };
-                            stat.cell(compact).child(
-                                text(number(value), if compact { 13. } else { 15. }, color)
-                                    .when(leader || mine || stat == self.sort.stat, |v| {
-                                        v.font_weight(FontWeight::BOLD)
-                                    })
-                                    .when(leader, |v| {
-                                        v.relative().child(
-                                            icon("leader.svg", if compact { 9. } else { 11. }, color)
-                                                .absolute()
-                                                .top(dp(-4.))
-                                                .right(dp(if compact { -6. } else { -9. })),
-                                        )
-                                    }),
-                            )
-                        })),
-                )
+                .child(row().flex_none().gap(layout.column_gap()).children(
+                    columns.iter().enumerate().map(|(col, &(stat, _))| {
+                        let value = stat.value(p);
+                        let leader = value.is_some() && value == leaders[col];
+                        let color = if value.is_none() || stat == Stat::Deaths {
+                            MUTED
+                        } else if leader {
+                            match stat {
+                                Stat::Souls => SOULS,
+                                Stat::Healing => WIN,
+                                Stat::Kills => LOSS,
+                                Stat::Assists => SAPPHIRE,
+                                Stat::Damage => AMBER,
+                                Stat::BossDamage => GOLD,
+                                _ => TEXT,
+                            }
+                        } else if mine {
+                            GOLD
+                        } else if stat == Stat::Souls {
+                            SOULS
+                        } else {
+                            TEXT_STAT
+                        };
+                        stat.cell(compact).child(
+                            text(number(value), if compact { 13. } else { 15. }, color)
+                                .when(leader || mine || stat == self.sort.stat, |v| {
+                                    v.font_weight(FontWeight::BOLD)
+                                })
+                                .when(leader, |v| {
+                                    v.relative().child(
+                                        icon("leader.svg", if compact { 9. } else { 11. }, color)
+                                            .absolute()
+                                            .top(dp(-4.))
+                                            .right(dp(if compact { -6. } else { -9. })),
+                                    )
+                                }),
+                        )
+                    }),
+                ))
                 .child(
                     build::items(p, layout.items, height, layout.slots, &self.builder.catalog)
                         .ml(layout.items_gap()),

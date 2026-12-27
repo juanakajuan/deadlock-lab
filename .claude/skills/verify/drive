@@ -91,7 +91,7 @@ case ${1:-validation} in
         xdotool key Return
         expect_text enter 'Enter a numeric Steam ID or friend code'
         xdotool key BackSpace
-        expect_text cleared 'Friend code or SteamID64'
+        expect_text cleared 'Friend code or Steam'
         if grep -Fi 'Enter a numeric' "$proof/cleared.txt"; then exit 1; fi
         word Track 2
         expect_text button 'Enter a numeric Steam ID or friend code'

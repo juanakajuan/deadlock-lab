@@ -25,11 +25,12 @@ fn title(name: &'static str, context: String, compact: bool) -> Div {
 }
 
 fn whole(value: f64) -> String {
-    let mut number = format!("{value:.0}");
-    for pos in (1..number.len()).rev().skip(2).step_by(3) {
-        number.insert(pos, ',');
-    }
-    number
+    grouped(value.round() as u64)
+}
+
+fn decimal(value: f64) -> String {
+    let tenths = (value * 10.).round() as u64;
+    format!("{}.{}", grouped(tenths / 10), tenths % 10)
 }
 
 struct RecordEntry {
@@ -223,9 +224,9 @@ fn hero_row(hero: &HeroRowData, compact: bool) -> Div {
         } else {
             ("L", LOSS, LOSS_BG)
         };
-        text(letter, 10., fg)
+        text(letter, 11., fg)
             .font_weight(FontWeight::SEMIBOLD)
-            .w(dp(if compact { 13. } else { 14. }))
+            .w(dp(if compact { 13. } else { 15. }))
             .text_center()
             .bg(rgb(bg))
             .rounded(dp(3.))
@@ -364,9 +365,9 @@ pub(super) fn comparison(games: &[Game], game: &Game, compact: bool) -> Div {
             let current = metric.value(game);
             let value = match metric {
                 Metric::Kills | Metric::Deaths | Metric::Assists => current.map(whole),
-                _ => current.map(|v| format!("{v:.1}")),
+                _ => current.map(decimal),
             };
-            let mean = average.map_or_else(|| "—".into(), |v| format!("{v:.1}"));
+            let mean = average.map_or_else(|| "—".into(), decimal);
             column()
                 .flex_1()
                 .min_w_0()

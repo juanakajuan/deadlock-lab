@@ -68,6 +68,57 @@ impl Builder {
         )
     }
 
+    pub(super) fn confirming(&self) -> bool {
+        matches!(self.focus, Focus::Confirm(_))
+    }
+
+    pub(super) fn close_menu(&mut self) {
+        self.focus = Focus::None;
+    }
+
+    pub(super) fn set_hero(&mut self, hero: u32) {
+        self.library.draft.hero = hero;
+        self.notice = None;
+        self.focus = Focus::None;
+    }
+
+    pub(super) fn open_saved(&mut self, index: usize, local: &Local) {
+        self.change(Change::Open(Some(index)), local);
+    }
+
+    pub(super) fn menu_entries(&self) -> Option<Vec<menu::Entry>> {
+        match self.focus {
+            Focus::Heroes => {
+                let mut heroes: Vec<_> = HEROES
+                    .iter()
+                    .map(|(&id, name)| menu::Entry {
+                        choice: menu::Choice::BuildHero(id),
+                        hero: Some(id),
+                        title: name.clone(),
+                        selected: id == self.library.draft.hero,
+                    })
+                    .collect();
+                heroes.sort_by(|a, b| a.title.cmp(&b.title));
+                Some(heroes)
+            }
+            Focus::Library => Some(
+                self.library
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(index, entry)| menu::Entry {
+                        choice: menu::Choice::OpenBuild(index),
+                        hero: Some(entry.hero),
+                        title: format!("{}  ·  {}", hero_name(entry.hero), entry.name).into(),
+                        selected: self.library.selected == Some(index),
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
     pub(super) fn shop_scroll_handle(&self) -> ScrollHandle {
         self.shop_scroll.0.borrow().base_handle.clone()
     }
@@ -253,8 +304,7 @@ impl Tracker {
             ("item-search", &self.builder.query, "Search items")
         };
         let active = self.builder.focus == field;
-        row()
-            .id(id)
+        control(row().id(id))
             .h(dp(34.))
             .min_w_0()
             .flex_1()
@@ -263,8 +313,7 @@ impl Tracker {
             .cursor_text()
             .bg(rgb(BG))
             .rounded(dp(RADIUS_SM))
-            .border_1()
-            .border_color(rgb(if active { GOLD_BORDER } else { BORDER_STRONG }))
+            .border_color(rgb(if active { GOLD } else { BORDER_FIELD }))
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.builder.focus = field;
                 cx.notify();
@@ -290,13 +339,13 @@ impl Tracker {
                         r.child(text("Ctrl+F", 12., MUTED))
                     } else {
                         r.child(
-                            row()
-                                .id("clear-item-search")
+                            control(row().id("clear-item-search"))
                                 .px(dp(4.))
                                 .h_full()
-                                .cursor_pointer()
-                                .child(text("×", 18., TEXT))
+                                .rounded(dp(RADIUS_XS))
+                                .child(icon("close.svg", 14., MUTED))
                                 .on_click(cx.listener(|v, _, _, cx| {
+                                    cx.stop_propagation();
                                     v.builder.query.clear();
                                     v.builder.reset_shop_scroll();
                                     v.clear_glide(scroll::Pane::Shop, cx);
@@ -306,75 +355,6 @@ impl Tracker {
                     }
                 })
             })
-    }
-
-    fn build_menu(&self, library: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let entries = &self.builder.library.entries;
-        let mut menu = column()
-            .id("build-menu")
-            .absolute()
-            .top(dp(42.))
-            .w(dp(if library { 320. } else { 210. }))
-            .max_h(dp(348.))
-            .when(library, |m| m.right_0())
-            .when(!library, |m| m.left_0())
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(rgb(BORDER_STRONG))
-            .shadow_lg()
-            .rounded(dp(RADIUS_MD))
-            .p(dp(5.))
-            .occlude()
-            .overflow_y_scroll()
-            .on_mouse_down_out(cx.listener(|v, _, _, cx| {
-                v.builder.focus = Focus::None;
-                cx.notify();
-            }));
-        let mut rows = Vec::new();
-        if library {
-            if entries.is_empty() {
-                menu = menu.child(body("Save a build to see it here.", 14., MUTED).p(dp(10.)));
-            }
-            for (i, entry) in entries.iter().enumerate().rev() {
-                rows.push((
-                    i,
-                    entry.hero,
-                    SharedString::from(format!("{}  ·  {}", hero_name(entry.hero), entry.name)),
-                ));
-            }
-        } else {
-            for (&id, name) in HEROES.iter() {
-                rows.push((id as usize, id, name.clone()));
-            }
-            rows.sort_by(|a, b| a.2.cmp(&b.2));
-        }
-        menu.children(rows.into_iter().map(|(i, hero, title)| {
-            row()
-                .id(("choice", i))
-                .gap(dp(8.))
-                .h(dp(35.))
-                .flex_none()
-                .px(dp(7.))
-                .cursor_pointer()
-                .rounded(dp(RADIUS_XS))
-                .hover(|r| r.bg(rgb(SURFACE_HOVER)))
-                .child(
-                    portrait(hero, true)
-                        .size(dp(26.))
-                        .object_fit(ObjectFit::Contain),
-                )
-                .child(ellipsis(title, 14., TEXT))
-                .on_click(cx.listener(move |v, _, _, cx| {
-                    if library {
-                        v.builder.change(Change::Open(Some(i)), &v.local);
-                    } else {
-                        v.builder.library.draft.hero = hero;
-                        v.builder.notice = None;
-                        v.builder.focus = Focus::None;
-                    }
-                    cx.notify();
-                }))
-        }))
     }
 
     fn build_header(&self, cx: &Context<Self>) -> Div {
@@ -400,11 +380,11 @@ impl Tracker {
                             .child(icon("chevron.svg", 12., MUTED))
                             .on_click(cx.listener(|v, _, _, cx| {
                                 v.builder.focus = Focus::Heroes;
-                                cx.notify();
+                                v.menu_opened(cx);
                             })),
                     )
                     .when(b.focus == Focus::Heroes, |r| {
-                        r.child(deferred(self.build_menu(false, cx)))
+                        r.child(deferred(self.menu_panel(210., cx).top(dp(42.)).left_0()))
                     }),
             )
             .child(self.build_input(Focus::Name, cx))
@@ -420,7 +400,7 @@ impl Tracker {
             })
             .child(
                 button("new-build", ButtonKind::Secondary)
-                    .child(text("+ New", 14., TEXT))
+                    .child(text("New build", 14., TEXT))
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.builder.change(Change::Open(None), &v.local);
                         cx.notify();
@@ -439,33 +419,36 @@ impl Tracker {
                             .child(icon("chevron.svg", 12., MUTED))
                             .on_click(cx.listener(|v, _, _, cx| {
                                 v.builder.focus = Focus::Library;
-                                cx.notify();
+                                v.menu_opened(cx);
                             })),
                     )
                     .when(b.focus == Focus::Library, |r| {
-                        r.child(deferred(self.build_menu(true, cx)))
+                        r.child(deferred(self.menu_panel(320., cx).top(dp(42.)).right_0()))
                     }),
             )
     }
 
-    fn confirm_change(&self, change: Change, cx: &Context<Self>) -> Div {
-        let (question, action) = match change {
-            Change::Delete => ("Delete this saved build and its edits?", "Delete"),
-            Change::Open(_) => ("Discard your unsaved changes?", "Discard"),
+    pub(super) fn confirm_dialog(&self, cx: &Context<Self>) -> Option<Div> {
+        let Focus::Confirm(change) = self.builder.focus else {
+            return None;
         };
-        row()
-            .absolute()
-            .inset_0()
-            .justify_center()
-            .occlude()
-            .bg(rgba(SCRIM))
-            .child(
-                column()
-                    .p(dp(22.))
-                    .gap(dp(20.))
-                    .bg(rgb(PANEL))
-                    .rounded(dp(RADIUS_MD))
-                    .child(text(question, 17., TEXT))
+        let (title, detail, action) = match change {
+            Change::Delete => (
+                "Delete build?",
+                "This deletes the saved build and its unsaved edits.",
+                "Delete",
+            ),
+            Change::Open(_) => (
+                "Discard changes?",
+                "Your edits to this build are not saved.",
+                "Discard",
+            ),
+        };
+        Some(
+            scrim().child(
+                self.dialog(440.)
+                    .child(heading(title, 22.))
+                    .child(body(detail, 15., TEXT_SECONDARY))
                     .child(
                         row()
                             .gap(dp(8.))
@@ -479,15 +462,18 @@ impl Tracker {
                                     })),
                             )
                             .child(
-                                button("confirm-change", ButtonKind::Secondary)
-                                    .child(text(action, 14., LOSS))
+                                button("confirm-change", ButtonKind::Danger)
+                                    .child(
+                                        text(action, 14., LOSS).font_weight(FontWeight::SEMIBOLD),
+                                    )
                                     .on_click(cx.listener(move |v, _, _, cx| {
                                         v.builder.change(change, &v.local);
                                         cx.notify();
                                     })),
                             ),
                     ),
-            )
+            ),
+        )
     }
 
     pub(super) fn builds_view(&self, viewport: Size<Pixels>, cx: &Context<Self>) -> Div {
@@ -507,10 +493,6 @@ impl Tracker {
                     .child(self.panes.shop_cached())
                     .child(self.panes.plan_cached(plan_width)),
             )
-            .map(|view| match self.builder.focus {
-                Focus::Confirm(change) => view.child(self.confirm_change(change, cx)),
-                _ => view,
-            })
     }
 }
 

@@ -12,13 +12,23 @@ pub(super) const CATEGORIES: [(ItemKind, &str, u32); 3] = [
     (ItemKind::Vitality, "Vitality", 0x97d876),
 ];
 
-struct BuildTip {
-    lines: Vec<(String, u32)>,
+struct TextTip {
+    lines: Vec<(SharedString, u32)>,
 }
 
-impl Render for BuildTip {
+pub(super) fn tip(lines: Vec<(SharedString, u32)>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |_, cx| {
+        cx.new(|_| TextTip {
+            lines: lines.clone(),
+        })
+        .into()
+    }
+}
+
+impl Render for TextTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         column()
+            .font_family("Radiance")
             .bg(rgb(SURFACE))
             .border_1()
             .border_color(rgb(BORDER_STRONG))
@@ -71,15 +81,14 @@ pub(super) fn bars(player: &Player, peak: u32) -> Div {
                             .bg(rgb(color)),
                     )
             }))
-            .tooltip(move |_, cx| {
-                cx.new(|_| BuildTip {
-                    lines: data
-                        .clone()
-                        .map(|((_, name, color), value)| (format!("{name} · {value} souls"), color))
-                        .collect(),
+            .tooltip(tip(data
+                .map(|((_, name, color), value)| {
+                    (
+                        format!("{name} · {} souls", number(Some(value))).into(),
+                        color,
+                    )
                 })
-                .into()
-            }),
+                .collect())),
     )
 }
 

@@ -4,7 +4,7 @@ use std::{ops::Range, rc::Rc};
 
 const ROW_HEIGHT: f32 = 74.;
 const ROW_GAP: f32 = 7.;
-const LIST_TOP_PADDING: f32 = 12.;
+const LIST_TOP_PADDING: f32 = 6.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Filter {
@@ -193,70 +193,66 @@ fn top_heroes_panel(
     compact: bool,
     cx: &Context<Tracker>,
 ) -> Div {
-    column().gap(dp(5.)).child(label("TOP HEROES")).child(
-        row()
-            .gap(dp(6.))
-            .children(heroes.iter().map(|&hero| {
-                let active = selected == Some(hero.hero);
-                let rate_color = if hero.wins * 2 >= hero.games {
-                    WIN
-                } else {
-                    LOSS
-                };
-                column()
-                    .id(("top-hero", u64::from(hero.hero)))
-                    .cursor_pointer()
-                    .flex_1()
-                    .min_w_0()
-                    .px(dp(if compact { 6. } else { 7. }))
-                    .py(dp(5.))
-                    .gap(dp(3.))
-                    .rounded(dp(RADIUS_SM))
-                    .bg(rgb(if active { GOLD_SURFACE } else { SURFACE }))
-                    .border_1()
-                    .border_color(rgb(if active { GOLD_BORDER } else { BORDER_SUBTLE }))
-                    .hover(|s| s.bg(rgb(SURFACE_HOVER)))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.filters.toggle_hero(hero.hero);
-                        v.filters_changed(cx);
-                    }))
-                    .child(
-                        row()
-                            .min_w_0()
-                            .gap(dp(5.))
-                            .child(
-                                portrait(hero.hero, true)
-                                    .size(dp(18.))
-                                    .rounded(dp(RADIUS_XS))
-                                    .object_fit(ObjectFit::Contain),
+    column()
+        .gap(dp(5.))
+        .child(label("TOP HEROES"))
+        .child(row().gap(dp(6.)).children(heroes.iter().map(|&hero| {
+            let active = selected == Some(hero.hero);
+            let rate_color = if hero.wins * 2 >= hero.games {
+                WIN
+            } else {
+                LOSS
+            };
+            control(column().id(("top-hero", u64::from(hero.hero))))
+                .flex_1()
+                .min_w_0()
+                .px(dp(if compact { 6. } else { 7. }))
+                .py(dp(5.))
+                .gap(dp(3.))
+                .rounded(dp(RADIUS_SM))
+                .bg(rgb(if active { GOLD_SURFACE } else { SURFACE }))
+                .border_color(rgb(if active { GOLD_BORDER } else { BORDER_SUBTLE }))
+                .hover(|s| s.bg(rgb(SURFACE_HOVER)))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.filters.toggle_hero(hero.hero);
+                    v.filters_changed(cx);
+                }))
+                .child(
+                    row()
+                        .min_w_0()
+                        .gap(dp(5.))
+                        .child(
+                            portrait(hero.hero, true)
+                                .size(dp(18.))
+                                .rounded(dp(RADIUS_XS))
+                                .object_fit(ObjectFit::Contain),
+                        )
+                        .child(
+                            ellipsis(hero_name(hero.hero), 12., TEXT)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .flex_1(),
+                        ),
+                )
+                .child(
+                    row()
+                        .min_w_0()
+                        .gap(dp(4.))
+                        .child(
+                            text(
+                                format!("{}–{}", hero.wins, hero.games - hero.wins),
+                                12.,
+                                MUTED,
                             )
-                            .child(
-                                ellipsis(hero_name(hero.hero), 12., TEXT)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .flex_1(),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .min_w_0()
-                            .gap(dp(4.))
-                            .child(
-                                text(
-                                    format!("{}–{}", hero.wins, hero.games - hero.wins),
-                                    11.,
-                                    MUTED,
-                                )
+                            .flex_none(),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            text(format!("{:.0}%", hero.win_rate()), 12., rate_color)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .flex_none(),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                text(format!("{:.0}%", hero.win_rate()), 12., rate_color)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .flex_none(),
-                            ),
-                    )
-            })),
-    )
+                        ),
+                )
+        })))
 }
 
 fn match_count_label(visible: usize, total: usize) -> String {
@@ -340,12 +336,10 @@ pub(super) fn segments() -> Div {
 
 pub(super) fn segment(title: impl Into<SharedString>, active: bool) -> Stateful<Div> {
     let title = title.into();
-    row()
-        .id(title.clone())
+    control(row().id(title.clone()))
         .justify_center()
         .h(dp(24.))
         .rounded(dp(RADIUS_XS))
-        .cursor_pointer()
         .when(active, |r| r.bg(rgb(SURFACE_ACTIVE)))
         .when(!active, |r| r.hover(|s| s.bg(rgb(SURFACE_HOVER))))
         .child(
@@ -554,7 +548,7 @@ impl Tracker {
                             .child(filter),
                     )
                     .child(modes)
-                    .child(self.search_controls(games, cx)),
+                    .child(self.search_controls(cx)),
             )
             .child(content)
     }

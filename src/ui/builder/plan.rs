@@ -20,7 +20,7 @@ impl Tracker {
                     .child(text(
                         cost.map_or_else(
                             || "Cost unavailable".into(),
-                            |cost| format!("{cost} core souls"),
+                            |cost| format!("{} core souls", grouped(cost)),
                         ),
                         14.,
                         SOULS,
@@ -51,9 +51,8 @@ impl Tracker {
                     .border_1()
                     .border_color(rgb(if selected { GOLD_BORDER } else { BORDER }))
                     .child(
-                        row()
-                            .id(("stage", stage))
-                            .cursor_pointer()
+                        control(row().id(("stage", stage)))
+                            .rounded(dp(RADIUS_MD - 1.))
                             .h(dp(38.))
                             .flex_none()
                             .bg(rgb(if selected { GOLD_SURFACE } else { SURFACE }))
@@ -73,11 +72,7 @@ impl Tracker {
                             .child(text(items.len().to_string(), 13., MUTED))
                             .child(div().flex_1())
                             .child(text(
-                                if selected {
-                                    "+ Adding here"
-                                } else {
-                                    "+ Select"
-                                },
+                                if selected { "Adding here" } else { "Select" },
                                 13.,
                                 if selected { GOLD } else { MUTED },
                             ))
@@ -172,11 +167,29 @@ impl Tracker {
                     .group_hover("pick", |s| s.opacity(1.))
                     .children(
                         [
-                            ("up", if index == 0 { "↑" } else { "←" }),
-                            ("down", if index == last { "↓" } else { "→" }),
-                            ("remove", "×"),
+                            (
+                                "up",
+                                arrow(
+                                    if index == 0 { Arrow::Up } else { Arrow::Left },
+                                    15.,
+                                    TEXT_SECONDARY,
+                                ),
+                            ),
+                            (
+                                "down",
+                                arrow(
+                                    if index == last {
+                                        Arrow::Down
+                                    } else {
+                                        Arrow::Right
+                                    },
+                                    15.,
+                                    TEXT_SECONDARY,
+                                ),
+                            ),
+                            ("remove", icon("close.svg", 15., LOSS)),
                         ]
-                        .map(|(action, label)| {
+                        .map(|(action, symbol)| {
                             let disabled = match action {
                                 "up" => stage == 0 && index == 0,
                                 "down" => stage == STAGES.len() - 1 && index == last,
@@ -188,18 +201,10 @@ impl Tracker {
                                 .h(dp(24.))
                                 .justify_center()
                                 .rounded(dp(RADIUS_XS))
-                                .child(text(
-                                    label,
-                                    17.,
-                                    if action == "remove" {
-                                        LOSS
-                                    } else {
-                                        TEXT_SECONDARY
-                                    },
-                                ))
+                                .child(symbol)
                                 .when(disabled, |r| r.opacity(0.25))
                                 .when(!disabled, |r| {
-                                    r.cursor_pointer()
+                                    control(r)
                                         .hover(|s| s.bg(rgb(SURFACE_CONTROL_HOVER)))
                                         .on_click(cx.listener(move |v, _, _, cx| {
                                             let b = &mut v.builder;
