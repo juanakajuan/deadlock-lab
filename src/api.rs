@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
@@ -37,6 +37,48 @@ pub fn retry(error: &anyhow::Error) -> Retry {
         Some(ureq::Error::Json(error)) if error.is_data() || error.is_syntax() => Retry::Scheduled,
         Some(_) => Retry::Early,
     }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Validator(String);
+
+pub enum Fetched<T> {
+    Changed {
+        body: T,
+        validator: Option<Validator>,
+    },
+    Unchanged,
+}
+
+pub(crate) fn get_if_changed<T: DeserializeOwned>(
+    path: &str,
+    known: Option<&Validator>,
+) -> Result<Fetched<T>> {
+    let mut request = ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
+        .header("User-Agent", "DeadlockLab/0.1");
+    if let Some(Validator(etag)) = known {
+        request = request.header("If-None-Match", etag);
+    }
+    let mut response = request
+        .config()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .build()
+        .call()?;
+    if response.status() == ureq::http::StatusCode::NOT_MODIFIED {
+        ensure!(known.is_some(), "unchanged response without a validator");
+        return Ok(Fetched::Unchanged);
+    }
+    let validator = response
+        .headers()
+        .get("ETag")
+        .and_then(|etag| etag.to_str().ok())
+        .map(|etag| Validator(etag.to_owned()));
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(24 * 1024 * 1024)
+        .read_json()?;
+    Ok(Fetched::Changed { body, validator })
 }
 
 fn team<'de, D: Deserializer<'de>>(de: D) -> Result<Team, D::Error> {
@@ -179,9 +221,15 @@ fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
     Ok(games)
 }
 
-pub fn history(account: u32) -> Result<Vec<Game>> {
-    let rows = get(&format!("players/{account}/match-history"))?;
-    history_games(rows, account)
+pub fn history(account: u32, known: Option<&Validator>) -> Result<Fetched<Vec<Game>>> {
+    let fetched = get_if_changed(&format!("players/{account}/match-history"), known)?;
+    Ok(match fetched {
+        Fetched::Changed { body, validator } => Fetched::Changed {
+            body: history_games(body, account)?,
+            validator,
+        },
+        Fetched::Unchanged => Fetched::Unchanged,
+    })
 }
 
 #[derive(Deserialize)]

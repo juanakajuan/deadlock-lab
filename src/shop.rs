@@ -4,7 +4,12 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Assets, api, local::Local, model::ItemKind};
+use crate::{
+    Assets,
+    api::{self, Fetched, Validator},
+    local::Local,
+    model::ItemKind,
+};
 
 const CACHE: &str = "shop-v1.json";
 
@@ -31,6 +36,8 @@ pub struct Effect {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Catalog {
     pub items: HashMap<u32, Item>,
+    #[serde(default)]
+    pub validator: Option<Validator>,
 }
 
 impl Catalog {
@@ -46,12 +53,19 @@ impl Catalog {
             .unwrap_or_default()
     }
 
-    pub fn refresh(local: &Local) -> Result<Self> {
-        let shop = Self::from_assets(api::get("assets/items")?)?;
+    pub fn refresh(local: &Local, known: Option<&Validator>) -> Result<Option<Self>> {
+        let fetched = api::get_if_changed("assets/items/by-type/upgrade", known)?;
+        let Fetched::Changed { body, validator } = fetched else {
+            return Ok(None);
+        };
+        let shop = Self {
+            validator,
+            ..Self::from_assets(body)?
+        };
         if let Err(error) = local.save(CACHE, &shop) {
             eprintln!("Could not cache item stats: {error}");
         }
-        Ok(shop)
+        Ok(Some(shop))
     }
 
     fn from_assets(assets: Vec<Asset>) -> Result<Self> {
@@ -95,7 +109,10 @@ impl Catalog {
             ensure!(items.insert(raw.id, item).is_none(), "Duplicate shop ID");
         }
         ensure!(!items.is_empty(), "Empty item catalog");
-        Ok(Self { items })
+        Ok(Self {
+            items,
+            validator: None,
+        })
     }
 
     pub fn core_cost(&self, ids: impl Iterator<Item = u32>) -> Option<u64> {
@@ -354,7 +371,7 @@ mod tests {
     #[test]
     #[ignore = "requires the live Deadlock item catalog"]
     fn live_shop_has_all_three_item_kinds() -> Result<()> {
-        let shop = Catalog::from_assets(api::get("assets/items")?)?;
+        let shop = Catalog::from_assets(api::get("assets/items/by-type/upgrade")?)?;
         for kind in [ItemKind::Spirit, ItemKind::Vitality, ItemKind::Weapon] {
             assert!(shop.items.values().any(|i| i.kind == kind));
         }
