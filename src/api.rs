@@ -40,6 +40,10 @@ struct Header {
     game_mode: u32,
     #[serde(default)]
     match_mode: Option<u32>,
+    #[serde(default)]
+    ranked_display_badge: Option<u32>,
+    #[serde(default)]
+    ranked_delta: Option<i32>,
 }
 
 impl Header {
@@ -55,6 +59,8 @@ impl Header {
             details_checked: roster.is_some(),
             timeline: None,
             roster,
+            ranked_badge: self.ranked_display_badge.and_then(Rank::from_badge),
+            ranked_delta: self.ranked_delta,
         }
     }
 }
@@ -393,6 +399,42 @@ mod tests {
         let absent = metadata(None);
         assert_eq!(absent.match_mode, None);
         assert_eq!(absent.game_mode(), crate::model::GameMode::Standard);
+    }
+
+    #[test]
+    fn history_decodes_ranked_badge_and_delta_without_treating_unranked_or_invalid_as_rank() {
+        let base = json!({
+            "account_id": 5, "match_id": 100, "hero_id": 7, "start_time": 100,
+            "game_mode": 1, "match_mode": 4, "match_duration_s": 300, "match_result": 0,
+            "player_team": 0, "player_kills": 2, "player_deaths": 1, "player_assists": 3,
+            "net_worth": 1000, "last_hits": 12
+        });
+        let mut won = base.clone();
+        won["match_id"] = json!(101);
+        won["ranked_display_badge"] = json!(43);
+        won["ranked_delta"] = json!(350);
+        let mut lost = base.clone();
+        lost["match_id"] = json!(102);
+        lost["ranked_display_badge"] = json!(43);
+        lost["ranked_delta"] = json!(-175);
+        let mut placement = base.clone();
+        placement["match_id"] = json!(103);
+        placement["ranked_display_badge"] = json!(0);
+        placement["ranked_delta"] = json!(0);
+        let mut invalid = base;
+        invalid["match_id"] = json!(104);
+        invalid["ranked_display_badge"] = json!(999);
+        invalid["ranked_delta"] = json!(null);
+        let games = history_games(vec![won, lost, placement, invalid], 5).unwrap();
+        assert_eq!(games.len(), 4);
+        assert_eq!(games[0].ranked_badge, Rank::from_badge(43));
+        assert_eq!(games[0].ranked_delta, Some(350));
+        assert_eq!(games[1].ranked_badge, Rank::from_badge(43));
+        assert_eq!(games[1].ranked_delta, Some(-175));
+        assert_eq!(games[2].ranked_badge, None);
+        assert_eq!(games[2].ranked_delta, Some(0));
+        assert_eq!(games[3].ranked_badge, None);
+        assert_eq!(games[3].ranked_delta, None);
     }
 
     #[test]

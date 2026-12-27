@@ -144,6 +144,10 @@ pub struct Game {
     pub timeline: Option<Vec<Moment>>,
     #[serde(default)]
     pub details_checked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranked_badge: Option<Rank>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranked_delta: Option<i32>,
 }
 
 impl Game {
@@ -291,7 +295,33 @@ mod tests {
         .unwrap();
         assert_eq!(cached.match_mode, None);
         assert_eq!(cached.timeline, None);
+        assert_eq!(cached.ranked_badge, None);
+        assert_eq!(cached.ranked_delta, None);
         assert_eq!(cached.game_mode(), GameMode::Standard);
+    }
+
+    #[test]
+    fn ranked_badge_and_delta_round_trip_through_game_cache() {
+        let mut cached = serde_json::from_value::<Game>(json!({
+            "id": 42,
+            "start": 100,
+            "duration": 600,
+            "winner": "Amber",
+            "mode": 1,
+            "match_mode": 4,
+            "me": {
+                "account": 5, "hero": 7, "team": "Amber", "kills": 4, "deaths": 2,
+                "assists": 6, "souls": 15000, "last_hits": 40
+            },
+            "roster": null
+        }))
+        .unwrap();
+        cached.ranked_badge = Rank::from_badge(43);
+        cached.ranked_delta = Some(-175);
+        let saved = serde_json::to_vec(&cached).unwrap();
+        let loaded: Game = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(loaded.ranked_badge, Rank::from_badge(43));
+        assert_eq!(loaded.ranked_delta, Some(-175));
     }
 
     #[test]
