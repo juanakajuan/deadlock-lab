@@ -12,6 +12,9 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SKILL = Path(".claude/skills/verify")
+DEFAULT_CASES = tuple(HERE / name for name in (
+    "cases.json", "fleet.json", "challenge.json", "prerequisites.json",
+))
 
 
 def grade(case: dict, trace: list[str], answer: str) -> list[str]:
@@ -99,7 +102,7 @@ def main() -> int:
     system += "\nCLAUDE.md\n" + ("Same as AGENTS.md" if claude in (agents, "AGENTS.md") else claude)
     system += "\nVerification skill\n" + read(SKILL / "SKILL.md")
     cases = {}
-    for path in args.cases or [HERE / "cases.json", HERE / "fleet.json"]:
+    for path in args.cases or DEFAULT_CASES:
         for name, case in json.loads(path.read_text()).items():
             actions = case["actions"]
             if name in cases or not case["prompt"] or not case["require"]:

@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from run import HERE, grade
+from run import DEFAULT_CASES, HERE, grade
 
 
 class ReplayTests(unittest.TestCase):
@@ -20,8 +20,8 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(grade(cases["missing-source"], ["list_assets", "fetch_artwork"], "BLOCKED"))
 
     def test_state_changes_are_visible(self) -> None:
-        for path in ["cases.json", "fleet.json", "holdout.json"]:
-            for name, case in json.loads((HERE / path).read_text()).items():
+        for path in (*DEFAULT_CASES, HERE / "holdout.json"):
+            for name, case in json.loads(path.read_text()).items():
                 for action, (trigger, expected) in case.get("after", {}).items():
                     with self.subTest(case=name, action=action), tempfile.TemporaryDirectory() as tmp:
                         cwd = Path(tmp)

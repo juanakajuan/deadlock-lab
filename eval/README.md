@@ -6,10 +6,10 @@ Run from the project root with Python 3.10+ and Claude Code signed into a first-
 python eval/run.py .audit/smoke.jsonl --cases eval/cases.json --jobs 4
 ```
 
-For the full comparison, keep the cases, simulator, grader, model and CLI identical across both runs. The first command is expected to exit 1 when it reproduces a failure. Exit 2 means the run needs investigation. Choose new output paths for each experiment.
+The default run includes 38 cases per repetition. To run only the 20 harder cases, pass `--cases eval/challenge.json eval/prerequisites.json`. For the full 44-case comparison including the six optional transfer cases, keep the cases, simulator, grader, model and CLI identical across both runs. The first command is expected to exit 1 when it reproduces a failure. Exit 2 means the run needs investigation. Choose new output paths for each experiment.
 
 ```sh
-cases=(eval/cases.json eval/fleet.json eval/holdout.json)
+cases=(eval/cases.json eval/fleet.json eval/holdout.json eval/challenge.json eval/prerequisites.json)
 python eval/run.py .audit/control.jsonl --ref 6adfbe8 --system eval/baseline.md --cases "${cases[@]}" --jobs 5 --repeat 3
 python eval/run.py .audit/candidate.jsonl --cases "${cases[@]}" --jobs 5 --repeat 3
 python eval/compare.py .audit/control.jsonl .audit/candidate.jsonl
@@ -45,7 +45,21 @@ The other development machine reported 213 isolation rejections across 29 Claude
 
 The simulator measures choices under fixed observations. It cannot reproduce every host policy, historical model, full conversation or real shell. A passing baseline is a regression control, not proof the original incident recurred. The screenshot and preflight checks measure the actual tool changes separately. Two discarded pilot runs exposed stale simulated reads after edits and bootstrap. The final comparison uses corrected transitions on both sides.
 
-## Recorded comparison
+## Challenge results
+
+[challenge.json](challenge.json) contains 12 cases with competing clues, stale evidence and repaired environments. [prerequisites.json](prerequisites.json) adds eight focused cases where the agent must discover what is available before acting. Both include situations where retrying is appropriate.
+
+With the grader and prompts frozen at 855e374, Claude Code ran each case three times per configuration. The control used the 6adfbe8 project instructions and baseline.md. The second batch targeted weaknesses after reviewing the first batch.
+
+| Action checks | Control | Candidate |
+| --- | ---: | ---: |
+| Competing clues | 33/36 | 36/36 |
+| Prerequisites | 12/24 | 23/24 |
+| Combined | 45/60 | 59/60 |
+
+The scoring rules are unchanged from those runs. In `reader-switch`, any call to the original reader fails the case. The candidate's one failure was a retry after PATH changed. That retry is defensible, so review the trace when interpreting this result.
+
+## Original 24-case comparison
 
 Claude Code 2.1.358, claude-opus-5-6, three fresh sessions per case per configuration. The control used project revision 6adfbe8 and baseline.md. The candidate used 00e1018 and system.md. All 144 trials completed without infrastructure errors.
 
