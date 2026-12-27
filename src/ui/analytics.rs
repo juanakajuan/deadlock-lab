@@ -1,3 +1,4 @@
+mod rank;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -6,6 +7,10 @@ use super::*;
 use crate::performance::{BaselineMap, PerformanceMetric, score_for};
 use stats::{Metric, heroes, highlights, previous, scored};
 use std::cmp::Ordering;
+
+pub(super) fn rank_view(games: &[Game], current_rank: Option<Rank>, compact: bool) -> Div {
+    rank::rank_view(games, current_rank, compact)
+}
 
 fn panel() -> Div {
     column()

@@ -64,6 +64,8 @@ impl Library {
                 }
             }
             kept.match_mode = kept.match_mode.or(dup.match_mode);
+            kept.ranked_badge = kept.ranked_badge.or(dup.ranked_badge);
+            kept.ranked_delta = kept.ranked_delta.or(dup.ranked_delta);
             true
         });
         self.games
@@ -761,6 +763,8 @@ mod tests {
             roster: None,
             timeline: None,
             details_checked: false,
+            ranked_badge: None,
+            ranked_delta: None,
         };
         let mut book = Library::default();
         book.merge([Game {
@@ -809,6 +813,8 @@ mod tests {
             roster: with_roster.then(|| vec![me.clone()]),
             timeline: None,
             details_checked: false,
+            ranked_badge: None,
+            ranked_delta: None,
         };
 
         let mut book = Library::default();
@@ -840,6 +846,21 @@ mod tests {
 
         assert_eq!(book.games[3].match_mode, Some(4));
         assert_eq!(book.games[3].players()[0].kills, 8);
+    }
+
+    #[test]
+    fn merge_backfills_ranked_badge_and_delta_from_history() {
+        let mut book = Library::default();
+        book.merge([cached_roster()]);
+        let mut history = cached_roster();
+        history.roster = None;
+        history.match_mode = Some(4);
+        history.ranked_badge = Rank::from_badge(43);
+        history.ranked_delta = Some(350);
+        book.merge([history]);
+        assert_eq!(book.games[0].ranked_badge, Rank::from_badge(43));
+        assert_eq!(book.games[0].ranked_delta, Some(350));
+        assert!(book.games[0].roster.is_some());
     }
 
     #[test]

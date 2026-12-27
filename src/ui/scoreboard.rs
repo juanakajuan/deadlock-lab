@@ -706,10 +706,13 @@ impl Tracker {
             (Detail::Compare, "Compare"),
             (Detail::Timeline, "Timeline"),
             (Detail::Heroes, "Hero stats"),
+            (Detail::Rank, "Rank"),
         ];
         let controls = history::segments().children(
             tabs.into_iter()
-                .filter(|(tab, _)| self.view == View::History || *tab != Detail::Heroes)
+                .filter(|(tab, _)| {
+                    self.view == View::History || !matches!(tab, Detail::Heroes | Detail::Rank)
+                })
                 .map(|(tab, name)| {
                     history::segment(name, self.detail == tab)
                         .px(dp(14.))
@@ -761,6 +764,13 @@ impl Tracker {
                 self.filters.mode,
                 compact,
                 analytics,
+            ));
+        }
+        if self.detail == Detail::Rank {
+            return pane.child(analytics::rank_view(
+                &feed.book.games,
+                feed.book.ranks.get(&feed.account).copied(),
+                compact,
             ));
         }
         let Some(game) = game else {
@@ -1009,6 +1019,8 @@ mod tests {
                 player(3, Some(500)),
             ]),
             details_checked: true,
+            ranked_badge: None,
+            ranked_delta: None,
         };
         let mut sort = Sort::default();
         for expected in [[3, 2, 1], [2, 3, 1]] {
@@ -1046,6 +1058,8 @@ mod tests {
             roster: Some(vec![mvp, me.clone()]),
             timeline: None,
             details_checked: true,
+            ranked_badge: None,
+            ranked_delta: None,
             me,
         };
         let rows = |sort: &Sort| {

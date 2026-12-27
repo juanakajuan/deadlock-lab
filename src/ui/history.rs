@@ -719,6 +719,8 @@ mod tests {
             roster: None,
             timeline: None,
             details_checked: false,
+            ranked_badge: None,
+            ranked_delta: None,
         }
     }
 

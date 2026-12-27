@@ -8,7 +8,7 @@ Start each journey with [drive](../SKILL.md#launch) from a clean account dialog.
 - [Match history](history.md) requires published wins and losses.
 - [Scoreboard](scoreboard.md) requires a full match with distinct stats.
 - [Copy match ID](copy.md) also requires xclip.
-- [Match review](review.md) covers comparisons, timelines, records, bookmarks and notes.
+- [Match review](review.md) covers comparisons, timelines, records, rank progression, bookmarks and notes.
 
 ## Live baseline
 
