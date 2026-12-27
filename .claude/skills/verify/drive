@@ -1,21 +1,58 @@
 #!/usr/bin/env bash
 set -euo pipefail
+mode=${1:-validation}
+session=${2:+$(realpath -- "$2")}
 cd "$(dirname "$0")/../../.."
+running() { [[ -s $session/pid ]] && kill -0 "$(<"$session/pid")" 2>/dev/null; }
+case $mode in
+    start)
+        mkdir -p .audit
+        session=$(mktemp -d "$PWD/.audit/verify.XXXXXXXX")
+        setsid "$PWD/.claude/skills/verify/drive" serve "$session" </dev/null >"$session/launch.log" 2>&1 &
+        server=$!
+        until [[ -s $session/pid ]]; do
+            kill -0 "$server" 2>/dev/null || { cat "$session/launch.log"; exit 1; }
+            sleep .05
+        done
+        echo "$session"
+        exit
+        ;;
+    send)
+        running || { echo "No session is running in $session"; exit 1; }
+        step=$(mktemp "$session/step.XXXXXXXX")
+        cat >"$step"
+        echo "$step" 1<>"$session/steps"
+        until [[ -s $step.status ]]; do
+            running || { cat "$step.log" 2>/dev/null; echo "The session closed during this step. See $session/actions.log"; exit 1; }
+            sleep .02
+        done
+        cat "$step.log"
+        exit "$(<"$step.status")"
+        ;;
+    stop)
+        running || { echo "No session is running in $session"; exit 0; }
+        kill "$(<"$session/pid")"
+        while running; do sleep .02; done
+        tail -n 1 "$session/actions.log"
+        exit
+        ;;
+esac
 cargo build --locked
 bin=$(realpath "${CARGO_TARGET_DIR:-target}/debug/deadlock-lab")
 mkdir -p .audit
-proof=$(mktemp -d "$PWD/.audit/verify.XXXXXXXX")
+proof=${session:-$(mktemp -d "$PWD/.audit/verify.XXXXXXXX")}
 echo "Evidence: $proof"
 exec > >(tee "$proof/actions.log") 2>&1
 scratch=$(mktemp -d)
 cleanup() {
     set +e
-    for pid in "${app:-}" "${server:-}"; do
+    for pid in "${step_pid:-}" "${app:-}" "${server:-}"; do
         [[ $pid ]] || continue
         kill "$pid" 2>/dev/null
         wait "$pid" 2>/dev/null
     done
     rm -r -- "$scratch"
+    rm -f -- "$proof/pid" "$proof/steps"
     echo "Closed private display and app; evidence: $proof"
 }
 trap cleanup EXIT
@@ -89,7 +126,7 @@ expect_text ready 'Track your finished matches'
 exec 3>"$proof/trace.log"
 BASH_XTRACEFD=3
 set -x
-case ${1:-validation} in
+case $mode in
     validation)
         xdotool key 0
         expect_text typed '0'
@@ -104,6 +141,28 @@ case ${1:-validation} in
         [[ ! -e $data/account ]]
         ;;
     stdin) source /dev/stdin ;;
+    serve)
+        set +x
+        mkfifo "$proof/steps"
+        exec 4<>"$proof/steps"
+        echo $$ >"$proof/pid"
+        while read -r -t "${VERIFY_IDLE_SECONDS:-900}" step <&4; do
+            (
+                [[ $(readlink "/proc/$app/exe") == "$bin" ]] || {
+                    echo "The app closed or its binary was rebuilt. Stop this session and start another."
+                    exit 1
+                }
+                set -x
+                source "$step"
+            ) </dev/null >"$step.log" 2>&1 &
+            step_pid=$!
+            wait "$step_pid" && status=0 || status=$?
+            step_pid=
+            cat "$step.log"
+            echo "$status" >"$step.status.tmp"
+            mv -- "$step.status.tmp" "$step.status"
+        done
+        ;;
     *) exit 2 ;;
 esac
 set +x
