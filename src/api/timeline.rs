@@ -38,7 +38,6 @@ impl Line {
             .filter(|item| {
                 item.game_time_s <= duration
                     && !matches!(item.sold_time_s, Some(at) if at > 0 && at <= duration)
-                    && upgrade(item.item_id).is_some()
             })
             .collect();
         held.sort_by_key(|item| item.game_time_s);

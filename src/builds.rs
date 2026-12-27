@@ -36,22 +36,22 @@ impl Build {
         self.stages[..STAGES.len() - 1].iter().flatten().copied()
     }
 
-    pub fn matches(&self, game: &Game) -> bool {
-        if game.me.hero != self.hero || !matches!(game.result(), Outcome::Win | Outcome::Loss) {
-            return false;
-        }
-        let Some(final_items) = &game.me.items else {
-            return false;
-        };
-        let core: Vec<u32> = self.core_items().collect();
-        !core.is_empty() && core.iter().all(|id| final_items.contains(id))
-    }
-
     pub fn record(&self, games: &[Game]) -> Record {
         let mut record = Record::default();
-        for game in games.iter().filter(|game| self.matches(game)) {
-            record.games += 1;
-            record.wins += usize::from(game.result() == Outcome::Win);
+        let core: Vec<_> = self.core_items().collect();
+        if core.is_empty() {
+            return record;
+        }
+        for game in games {
+            let outcome = game.result();
+            if game.me.hero == self.hero
+                && matches!(outcome, Outcome::Win | Outcome::Loss)
+                && let Some(items) = &game.me.items
+                && core.iter().all(|id| items.contains(id))
+            {
+                record.games += 1;
+                record.wins += usize::from(outcome == Outcome::Win);
+            }
         }
         record
     }
@@ -167,6 +167,9 @@ impl Library {
     }
 
     fn store(&mut self, local: &Local, entries: Vec<Build>) -> Result<(), &'static str> {
+        let _lock = local
+            .lock_for_update(KEY)
+            .map_err(|_| "Cannot lock builds.json. Try saving again.")?;
         let disk = local
             .load::<Vec<Build>>(KEY)
             .map_err(|_| "Cannot read builds.json. Saving paused.")?;
@@ -186,20 +189,9 @@ mod tests {
     use super::*;
 
     fn game(id: u64, hero: u32, won: bool, items: Option<Vec<u32>>) -> Game {
-        serde_json::from_value(serde_json::json!({
-            "id": id,
-            "start": id,
-            "duration": 600,
-            "winner": if won { "Amber" } else { "Sapphire" },
-            "mode": 1,
-            "me": {
-                "account": 1, "hero": hero, "team": "Amber",
-                "kills": 1, "deaths": 1, "assists": 1, "souls": 1000, "last_hits": 10,
-                "items": items
-            },
-            "roster": null
-        }))
-        .unwrap()
+        let mut game = crate::model::test_game(id, hero, won);
+        game.me.items = items;
+        game
     }
 
     #[test]
@@ -239,14 +231,13 @@ mod tests {
     fn win_rate_requires_minimum_games() {
         let mut build = Build::default();
         build.add(0, 100);
-        let games: Vec<_> = (1..MIN_GAMES as u64)
+        let mut games: Vec<_> = (1..MIN_GAMES as u64)
             .map(|id| game(id, build.hero, true, Some(vec![100])))
             .collect();
         let record = build.record(&games);
         assert_eq!(record.games, MIN_GAMES - 1);
         assert_eq!(record.win_rate(), None);
 
-        let mut games = games;
         games.push(game(99, build.hero, false, Some(vec![100])));
         let record = build.record(&games);
         assert_eq!(record.games, MIN_GAMES);

@@ -293,10 +293,10 @@ fn plain(markup: &str) -> String {
     let mut output = String::new();
     let mut rest = markup;
     while let Some((before, tag)) = rest.split_once('<') {
-        output.push_str(before);
         let Some((tag, after)) = tag.split_once('>') else {
             break;
         };
+        output.push_str(before);
         if tag.starts_with("br") {
             output.push(' ');
         }
@@ -313,6 +313,7 @@ mod tests {
 
     #[test]
     fn shop_filters_nonstandard_items_and_formats_live_tooltip_fields() {
+        assert_eq!(plain("Take <3 damage"), "Take <3 damage");
         let mut item = json!({
             "type":"upgrade", "id":8, "name":"Test", "class_name":"item", "shopable":true,
             "cost":800, "item_slot_type":"spirit", "item_tier":1, "description":{},

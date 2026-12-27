@@ -12,6 +12,8 @@ A Rust and GPUI desktop tracker for finished Deadlock matches. Browse your last 
 
 Builds are shared across accounts on this device in `builds.json`. The app does not publish them. The clipboard code contains the hero, build name and ordered item groups, not your Steam account.
 
+Build records match scored games on the same hero when every core pick is still equipped at the end. Newly released items count even before the app bundles their artwork. Older cached scoreboards stay visible while the app refreshes their inventories.
+
 The editor checks the [Deadlock API item catalog](https://api.deadlock-api.com/v1/assets/items) when you open Builds, at most once an hour after a successful update. **Refresh items** checks again. If the service is unreachable, the app uses the last successful download or the shop bundled by `scripts/assets.py`. Refresh the bundled assets and rebuild for new artwork. Hover stats describe the current catalog, not the patch of a past match.
 
 ## Review your matches

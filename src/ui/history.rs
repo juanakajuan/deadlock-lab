@@ -1,7 +1,6 @@
 use super::*;
-use crate::performance;
 use chrono::{DateTime, Local, NaiveDate};
-use std::{ops::Range, rc::Rc};
+use std::{cmp::Reverse, ops::Range, rc::Rc};
 
 const ROW_HEIGHT: f32 = 74.;
 const ROW_GAP: f32 = 7.;
@@ -65,11 +64,12 @@ impl HistoryFilters {
         })
     }
 
-    fn recent<'a>(&self, games: &'a [Game]) -> Vec<&'a Game> {
+    fn recent(&self, games: &[Game]) -> Vec<Outcome> {
         games
             .iter()
             .filter(|game| self.in_scope(game))
-            .filter(|game| matches!(game.result(), Outcome::Win | Outcome::Loss))
+            .map(Game::result)
+            .filter(|o| matches!(o, Outcome::Win | Outcome::Loss))
             .take(20)
             .collect()
     }
@@ -133,7 +133,10 @@ fn mode_options(games: &[Game]) -> impl Iterator<Item = Option<GameMode>> {
 }
 
 fn ago(game: &Game, now: i64) -> String {
-    let minutes = (now - game.start - i64::from(game.duration)) / 60;
+    let minutes = now
+        .saturating_sub(game.start)
+        .saturating_sub(i64::from(game.duration))
+        / 60;
     match minutes {
         ..=0 => "Just now".into(),
         1..60 => format!("{minutes}m ago"),
@@ -161,15 +164,8 @@ impl HeroSummary {
 
 fn top_heroes(games: &[Game], mode: Option<GameMode>, limit: usize) -> Vec<HeroSummary> {
     let mut totals: HashMap<u32, (usize, usize)> = HashMap::new();
-    for game in games
-        .iter()
-        .filter(|g| mode.is_none_or(|m| g.game_mode() == m))
-    {
-        let win = match game.result() {
-            Outcome::Win => true,
-            Outcome::Loss => false,
-            _ => continue,
-        };
+    for game in analytics::scored(games, mode) {
+        let win = game.result() == Outcome::Win;
         let entry = totals.entry(game.me.hero).or_insert((0, 0));
         entry.0 += usize::from(win);
         entry.1 += 1;
@@ -178,12 +174,7 @@ fn top_heroes(games: &[Game], mode: Option<GameMode>, limit: usize) -> Vec<HeroS
         .into_iter()
         .map(|(hero, (wins, games))| HeroSummary { hero, wins, games })
         .collect();
-    summaries.sort_by(|a, b| {
-        b.games
-            .cmp(&a.games)
-            .then_with(|| b.wins.cmp(&a.wins))
-            .then_with(|| a.hero.cmp(&b.hero))
-    });
+    summaries.sort_by_key(|s| (Reverse(s.games), Reverse(s.wins), s.hero));
     summaries.truncate(limit);
     summaries
 }
@@ -281,11 +272,7 @@ impl SidebarCache {
             session: Session::today(games, now.date_naive()),
             now: now.timestamp(),
             modes: mode_options(games).collect(),
-            recent: filters
-                .recent(games)
-                .into_iter()
-                .map(Game::result)
-                .collect(),
+            recent: filters.recent(games),
             heroes: top_heroes(games, filters.mode, 3),
             indices: Rc::new(filters.visible_indices(games).collect()),
         }
@@ -294,9 +281,6 @@ impl SidebarCache {
 
 fn form(outcomes: &[Outcome]) -> Div {
     let n = outcomes.len();
-    if n == 0 {
-        return column();
-    }
     let wins = outcomes.iter().filter(|&&o| o == Outcome::Win).count();
     let rate = 100. * wins as f32 / n as f32;
     column()
@@ -311,11 +295,7 @@ fn form(outcomes: &[Outcome]) -> Div {
                 .child(text(format!("{rate:.0}% win rate"), 13., TEXT)),
         )
         .child(row().gap(dp(3.)).children(outcomes.iter().rev().map(|&o| {
-            let tint = match o {
-                Outcome::Win => WIN,
-                Outcome::Loss => LOSS,
-                _ => MUTED,
-            };
+            let tint = if o == Outcome::Win { WIN } else { LOSS };
             div()
                 .flex_1()
                 .max_w(dp(14.))
@@ -459,19 +439,16 @@ impl Tracker {
                 )
                 .into_any_element()
         } else {
-            let count = indices.len();
             uniform_list(
                 "matches",
-                count,
+                visible_count,
                 cx.processor(move |view, range: Range<usize>, _, cx| {
                     let feed = view.feed.as_ref().unwrap();
                     let rank = feed.book.ranks.get(&feed.account).copied();
                     range
                         .map(|i| {
                             let game = &feed.book.games[indices[i]];
-                            let score =
-                                performance::score_for(feed.averages.baselines(), game, rank)
-                                    .map(|(_, _, score)| score.score);
+                            let score = feed.score_label(game, rank);
                             Self::history_row(game, feed.selected, compact, now, score, cx)
                         })
                         .collect()
@@ -480,8 +457,7 @@ impl Tracker {
             .track_scroll(self.history_scroll.clone())
             .flex_1()
             .min_h_0()
-            .pl(dp(pad))
-            .pr(dp(pad))
+            .px(dp(pad))
             .pt(dp(LIST_TOP_PADDING))
             .pb(dp(16. - ROW_GAP))
             .into_any_element()
@@ -577,12 +553,11 @@ impl Tracker {
         selected: Option<u64>,
         compact: bool,
         now: i64,
-        score: Option<f64>,
+        score: String,
         cx: &Context<Self>,
     ) -> Div {
         let id = game.id;
         let selected = selected == Some(id);
-        let score = score.map_or_else(|| "—".into(), |score| format!("{score:.0}"));
         let card = row()
             .id(("game", id))
             .relative()
@@ -677,7 +652,7 @@ mod tests {
     use super::{
         Filter, HeroSummary, HistoryFilters, Session, match_count_label, mode_options, top_heroes,
     };
-    use crate::model::{Award, Game, GameMode, Outcome, Player, Team};
+    use crate::model::{Award, Game, GameMode, Outcome, Team, test_game};
     use chrono::{Local, TimeZone};
 
     fn visible_indices(games: &[Game], result: Filter, mode: Option<GameMode>) -> Vec<usize> {
@@ -692,36 +667,9 @@ mod tests {
 
     fn game(mode: u32, match_mode: Option<u32>, winner: Team) -> Game {
         Game {
-            id: 1,
-            start: 0,
-            duration: 0,
             mode,
             match_mode,
-            winner,
-            me: Player {
-                account: 1,
-                outcome: None,
-                hero: 1,
-                team: Team::Amber,
-                kills: 0,
-                deaths: 0,
-                assists: 0,
-                souls: 0,
-                last_hits: 0,
-                damage: None,
-                healing: None,
-                level: None,
-                denies: None,
-                damage_taken: None,
-                boss_damage: None,
-                award: None,
-                items: None,
-            },
-            roster: None,
-            timeline: None,
-            details_checked: false,
-            ranked_badge: None,
-            ranked_delta: None,
+            ..test_game(1, 1, winner == Team::Amber)
         }
     }
 
@@ -826,6 +774,10 @@ mod tests {
         );
     }
 
+    fn summary(hero: u32, wins: usize, games: usize) -> HeroSummary {
+        HeroSummary { hero, wins, games }
+    }
+
     fn hero_game(
         hero: u32,
         mode: u32,
@@ -887,8 +839,8 @@ mod tests {
         };
         let recent = filters.recent(&games);
         assert_eq!(recent.len(), 20);
-        assert_eq!(recent[0].result(), Outcome::Loss);
-        assert!(recent[1..].iter().all(|g| g.result() == Outcome::Win));
+        assert_eq!(recent[0], Outcome::Loss);
+        assert!(recent[1..].iter().all(|&o| o == Outcome::Win));
     }
 
     #[test]
@@ -938,23 +890,7 @@ mod tests {
         ];
         assert_eq!(
             top_heroes(&games, None, 3),
-            vec![
-                HeroSummary {
-                    hero: 10,
-                    wins: 2,
-                    games: 3,
-                },
-                HeroSummary {
-                    hero: 2,
-                    wins: 2,
-                    games: 2,
-                },
-                HeroSummary {
-                    hero: 5,
-                    wins: 2,
-                    games: 2,
-                },
-            ]
+            vec![summary(10, 2, 3), summary(2, 2, 2), summary(5, 2, 2)]
         );
         let fewer = [
             hero_game(7, 1, None, Team::Amber, None),
@@ -962,18 +898,7 @@ mod tests {
         ];
         assert_eq!(
             top_heroes(&fewer, None, 3),
-            vec![
-                HeroSummary {
-                    hero: 7,
-                    wins: 1,
-                    games: 1,
-                },
-                HeroSummary {
-                    hero: 3,
-                    wins: 0,
-                    games: 1,
-                },
-            ]
+            vec![summary(7, 1, 1), summary(3, 0, 1)]
         );
     }
 
@@ -991,54 +916,19 @@ mod tests {
 
         assert_eq!(
             top_heroes(&games, None, 3),
-            vec![
-                HeroSummary {
-                    hero: 1,
-                    wins: 25,
-                    games: 25,
-                },
-                HeroSummary {
-                    hero: 2,
-                    wins: 1,
-                    games: 2,
-                },
-                HeroSummary {
-                    hero: 4,
-                    wins: 1,
-                    games: 2,
-                },
-            ]
+            vec![summary(1, 25, 25), summary(2, 1, 2), summary(4, 1, 2)]
         );
         assert_eq!(
             top_heroes(&games, Some(GameMode::Standard), 3),
-            vec![HeroSummary {
-                hero: 1,
-                wins: 25,
-                games: 25,
-            }]
+            vec![summary(1, 25, 25)]
         );
         assert_eq!(
             top_heroes(&games, Some(GameMode::Ranked), 3),
-            vec![
-                HeroSummary {
-                    hero: 2,
-                    wins: 1,
-                    games: 2,
-                },
-                HeroSummary {
-                    hero: 3,
-                    wins: 1,
-                    games: 1,
-                },
-            ]
+            vec![summary(2, 1, 2), summary(3, 1, 1)]
         );
         assert_eq!(
             top_heroes(&games, Some(GameMode::StreetBrawl), 3),
-            vec![HeroSummary {
-                hero: 4,
-                wins: 1,
-                games: 2,
-            }]
+            vec![summary(4, 1, 2)]
         );
     }
 
@@ -1053,14 +943,7 @@ mod tests {
             hero_game(3, 1, None, Team::Sapphire, Some(Outcome::Penalized)),
             hero_game(4, 1, None, Team::Amber, Some(Outcome::PartyPenalty)),
         ];
-        assert_eq!(
-            top_heroes(&games, None, 3),
-            vec![HeroSummary {
-                hero: 1,
-                wins: 1,
-                games: 1,
-            }]
-        );
+        assert_eq!(top_heroes(&games, None, 3), vec![summary(1, 1, 1)]);
     }
 
     #[test]
@@ -1074,23 +957,7 @@ mod tests {
 
     #[test]
     fn hero_summary_win_rate_handles_zero_and_scored_games() {
-        assert_eq!(
-            HeroSummary {
-                hero: 1,
-                wins: 0,
-                games: 0,
-            }
-            .win_rate(),
-            0.
-        );
-        assert_eq!(
-            HeroSummary {
-                hero: 1,
-                wins: 3,
-                games: 4,
-            }
-            .win_rate(),
-            75.
-        );
+        assert_eq!(summary(1, 0, 0).win_rate(), 0.);
+        assert_eq!(summary(1, 3, 4).win_rate(), 75.);
     }
 }

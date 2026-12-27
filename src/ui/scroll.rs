@@ -22,16 +22,14 @@ struct Glide {
 
 impl Glide {
     fn push(current: Pixels, delta: Pixels, limit: Pixels, previous: Option<Self>) -> Option<Self> {
-        let same_direction = previous
-            .as_ref()
-            .is_some_and(|g| (g.target - current) * delta.signum() > px(0.));
-        if let Some(prev) = previous.filter(|_| same_direction) {
+        if let Some(prev) = previous
+            && (prev.target - current) * delta.signum() > px(0.)
+        {
             let target = (prev.target + delta).clamp(-limit, px(0.));
             return (current != target || prev.velocity.abs() > SETTLE_VELOCITY).then_some(Self {
                 position: current,
-                velocity: prev.velocity,
                 target,
-                last_tick: prev.last_tick,
+                ..prev
             });
         }
         let target = (current + delta).clamp(-limit, px(0.));
@@ -169,7 +167,7 @@ impl Scrollbar {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Pane {
     History,
     Saved,
@@ -186,29 +184,11 @@ impl Pane {
     }
 }
 
-#[derive(Default)]
-struct Glides([Option<Glide>; Pane::COUNT]);
-
-impl Glides {
-    fn clear(&mut self, pane: Pane) {
-        self.0[pane.index()] = None;
-    }
-
-    fn clear_all(&mut self) {
-        self.0 = [None, None, None, None, None];
-    }
-
-    fn slot(&mut self, pane: Pane) -> &mut Option<Glide> {
-        &mut self.0[pane.index()]
-    }
-}
-
 struct ScrollbarDrag {
     pane: Pane,
     grab: Pixels,
 }
 
-#[derive(Clone)]
 pub(super) struct ScrollTarget {
     pub(super) pane: Pane,
     pub(super) handle: ScrollHandle,
@@ -217,7 +197,7 @@ pub(super) struct ScrollTarget {
 
 pub(super) struct ScrollOverlay {
     tracker: Entity<Tracker>,
-    glides: Glides,
+    glides: [Option<Glide>; Pane::COUNT],
     scrollbar_drag: Option<ScrollbarDrag>,
     hovered_scrollbar: Option<Pane>,
 }
@@ -226,20 +206,19 @@ impl ScrollOverlay {
     pub(super) fn new(tracker: Entity<Tracker>) -> Self {
         Self {
             tracker,
-            glides: Glides::default(),
+            glides: Default::default(),
             scrollbar_drag: None,
             hovered_scrollbar: None,
         }
     }
 
     pub(super) fn clear(&mut self, pane: Pane) {
-        self.glides.clear(pane);
+        self.glides[pane.index()] = None;
     }
 
     pub(super) fn clear_all(&mut self) {
-        self.glides.clear_all();
-        self.scrollbar_drag = None;
-        self.hovered_scrollbar = None;
+        self.glides = Default::default();
+        self.clear_drag();
     }
 
     pub(super) fn clear_drag(&mut self) {
@@ -256,7 +235,7 @@ impl ScrollOverlay {
         let mut moving = [None; 2];
         let mut count = 0;
         for target in targets.iter().flatten() {
-            if Glide::advance(self.glides.slot(target.pane), &target.handle) {
+            if Glide::advance(&mut self.glides[target.pane.index()], &target.handle) {
                 moving[count] = Some(target.view);
                 count += 1;
             }
@@ -331,7 +310,7 @@ impl ScrollOverlay {
             self.scrollbar_drag = None;
             return;
         };
-        self.glides.clear(pane);
+        self.clear(pane);
         target
             .handle
             .set_offset(point(target.handle.offset().x, bar.offset(y, grab)));
@@ -343,8 +322,12 @@ impl ScrollOverlay {
 
     fn end_drag(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.drag_to(event.position.y, cx);
+        self.update_hover(event.position, cx);
+    }
+
+    fn update_hover(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let was_dragging = self.scrollbar_drag.take().is_some();
-        let hovered = self.hovered_pane_at(event.position, cx);
+        let hovered = self.hovered_pane_at(position, cx);
         let hover_changed = self.hovered_scrollbar != hovered;
         self.hovered_scrollbar = hovered;
         if was_dragging || hover_changed {
@@ -356,12 +339,11 @@ impl ScrollOverlay {
         let Some(target) = self.target_at(event.position, cx) else {
             return;
         };
-        let motion = self.glides.slot(target.pane);
+        let motion = &mut self.glides[target.pane.index()];
         let Some(delta) = glide_delta(event.delta, motion.is_some()) else {
             if *TRACE_SCROLL {
                 eprintln!("scroll pass delta={:?}", event.delta);
             }
-            *motion = None;
             return;
         };
         if delta == px(0.) {
@@ -403,14 +385,7 @@ impl Render for ScrollOverlay {
                 if event.dragging() {
                     view.drag_to(event.position.y, cx);
                 } else {
-                    if view.scrollbar_drag.take().is_some() {
-                        cx.notify();
-                    }
-                    let hovered = view.hovered_pane_at(event.position, cx);
-                    if view.hovered_scrollbar != hovered {
-                        view.hovered_scrollbar = hovered;
-                        cx.notify();
-                    }
+                    view.update_hover(event.position, cx);
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
@@ -429,14 +404,13 @@ impl Render for ScrollOverlay {
                                 window.paint_quad(
                                     fill(bar.track, rgba(0xffffff0d)).corner_radii(px(3.)),
                                 );
-                                window.paint_quad(
-                                    fill(bar.thumb, rgb(GOLD_BORDER)).corner_radii(px(2.5)),
-                                );
-                            } else {
-                                window.paint_quad(
-                                    fill(bar.thumb, rgba(0x97897178)).corner_radii(px(2.5)),
-                                );
                             }
+                            let color = if active {
+                                rgb(GOLD_BORDER)
+                            } else {
+                                rgba(0x97897178)
+                            };
+                            window.paint_quad(fill(bar.thumb, color).corner_radii(px(2.5)));
                         }
                     },
                 )
@@ -465,7 +439,7 @@ impl Tracker {
             pane.map(|pane| ScrollTarget {
                 pane,
                 handle: self.scroll_handle(pane),
-                view: self.pane_entity_id(pane),
+                view: self.panes.entity_id(pane),
             })
         })
     }
@@ -571,7 +545,6 @@ mod tests {
         let tiny_overflow = Bounds::new(point(px(0.), px(100.)), size(px(300.), px(200.)));
         let bar = Scrollbar::new(tiny_overflow, px(1e-7), px(0.)).unwrap();
         let offset = bar.offset(bar.track.top(), px(0.));
-        assert!(!f32::from(offset).is_nan());
         assert_eq!(offset, px(0.));
     }
 

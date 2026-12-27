@@ -136,13 +136,12 @@ pub struct Game {
     pub duration: u32,
     pub winner: Team,
     pub mode: u32,
-    #[serde(default)]
     pub match_mode: Option<u32>,
     pub me: Player,
     pub roster: Option<Vec<Player>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<Vec<Moment>>,
-    #[serde(default)]
+    #[serde(default, rename = "details_with_raw_inventory")]
     pub details_checked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranked_badge: Option<Rank>,
@@ -150,7 +149,47 @@ pub struct Game {
     pub ranked_delta: Option<i32>,
 }
 
+#[cfg(test)]
+pub(crate) fn test_game(id: u64, hero: u32, won: bool) -> Game {
+    Game {
+        id,
+        start: i64::try_from(id).unwrap() * 1000,
+        duration: 600,
+        mode: 1,
+        match_mode: None,
+        winner: if won { Team::Amber } else { Team::Sapphire },
+        me: Player {
+            account: 1,
+            outcome: None,
+            hero,
+            team: Team::Amber,
+            kills: 2,
+            deaths: 5,
+            assists: 4,
+            souls: 10000,
+            last_hits: 42,
+            damage: None,
+            healing: None,
+            level: None,
+            denies: None,
+            damage_taken: None,
+            boss_damage: None,
+            award: None,
+            items: None,
+        },
+        roster: None,
+        timeline: None,
+        details_checked: true,
+        ranked_badge: None,
+        ranked_delta: None,
+    }
+}
+
 impl Game {
+    pub fn per_minute(&self, value: u32) -> Option<f64> {
+        (self.duration > 0).then(|| f64::from(value) * 60. / f64::from(self.duration))
+    }
+
     pub fn result(&self) -> Outcome {
         self.me.outcome.unwrap_or(if self.winner == self.me.team {
             Outcome::Win
@@ -207,15 +246,7 @@ impl Rank {
     }
 
     pub fn subrank_roman(self) -> &'static str {
-        match self.subrank() {
-            1 => "I",
-            2 => "II",
-            3 => "III",
-            4 => "IV",
-            5 => "V",
-            6 => "VI",
-            _ => "",
-        }
+        ["I", "II", "III", "IV", "V", "VI"][usize::from(self.subrank() - 1)]
     }
 
     pub fn label(self) -> String {
@@ -270,9 +301,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn legacy_cached_game_without_match_mode_deserializes() {
-        let cached: Game = serde_json::from_value(json!({
+    fn cached_game() -> Game {
+        serde_json::from_value(json!({
             "id": 42,
             "start": 100,
             "duration": 600,
@@ -292,7 +322,12 @@ mod tests {
             },
             "roster": null
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn legacy_cached_game_without_match_mode_deserializes() {
+        let cached = cached_game();
         assert_eq!(cached.match_mode, None);
         assert_eq!(cached.timeline, None);
         assert_eq!(cached.ranked_badge, None);
@@ -302,25 +337,13 @@ mod tests {
 
     #[test]
     fn ranked_badge_and_delta_round_trip_through_game_cache() {
-        let mut cached = serde_json::from_value::<Game>(json!({
-            "id": 42,
-            "start": 100,
-            "duration": 600,
-            "winner": "Amber",
-            "mode": 1,
-            "match_mode": 4,
-            "me": {
-                "account": 5, "hero": 7, "team": "Amber", "kills": 4, "deaths": 2,
-                "assists": 6, "souls": 15000, "last_hits": 40
-            },
-            "roster": null
-        }))
-        .unwrap();
+        let mut cached = cached_game();
+        cached.match_mode = Some(4);
         cached.ranked_badge = Rank::from_badge(43);
         cached.ranked_delta = Some(-175);
         let saved = serde_json::to_vec(&cached).unwrap();
         let loaded: Game = serde_json::from_slice(&saved).unwrap();
-        assert_eq!(loaded.ranked_badge, Rank::from_badge(43));
+        assert_eq!(loaded.ranked_badge.map(Rank::badge), Some(43));
         assert_eq!(loaded.ranked_delta, Some(-175));
     }
 
@@ -335,15 +358,24 @@ mod tests {
         let phantom = Rank::from_badge(93).unwrap();
         let eternus = Rank::from_badge(116).unwrap();
 
-        assert_eq!((initiate.badge(), initiate.tier(), initiate.subrank()), (11, 1, 1));
+        assert_eq!(
+            (initiate.badge(), initiate.tier(), initiate.subrank()),
+            (11, 1, 1)
+        );
         assert_eq!(initiate.label(), "Initiate I");
         assert_eq!(initiate.asset_path(), "ranks/11.webp");
 
-        assert_eq!((phantom.badge(), phantom.tier(), phantom.subrank()), (93, 9, 3));
+        assert_eq!(
+            (phantom.badge(), phantom.tier(), phantom.subrank()),
+            (93, 9, 3)
+        );
         assert_eq!(phantom.label(), "Phantom III");
         assert_eq!(phantom.asset_path(), "ranks/93.webp");
 
-        assert_eq!((eternus.badge(), eternus.tier(), eternus.subrank()), (116, 11, 6));
+        assert_eq!(
+            (eternus.badge(), eternus.tier(), eternus.subrank()),
+            (116, 11, 6)
+        );
         assert_eq!(eternus.label(), "Eternus VI");
         assert_eq!(eternus.asset_path(), "ranks/116.webp");
 

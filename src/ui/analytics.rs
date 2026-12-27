@@ -4,17 +4,19 @@ mod stats;
 mod tests;
 
 use super::*;
-use crate::performance::{BaselineMap, PerformanceMetric, score_for};
-use stats::{Metric, heroes, highlights, previous, scored};
+use crate::performance::{BaselineMap, PerformanceMetric, baseline_for, score_for};
+pub(super) use stats::scored;
+use stats::{Metric, heroes, highlights, previous};
 use std::cmp::Ordering;
 
-pub(super) fn rank_view(games: &[Game], current_rank: Option<Rank>, compact: bool) -> Div {
-    rank::rank_view(games, current_rank, compact)
-}
+pub(super) use rank::rank_view;
 
 fn panel() -> Div {
+    panel_frame().min_w_0()
+}
+
+pub(super) fn panel_frame() -> Div {
     column()
-        .min_w_0()
         .rounded(dp(RADIUS_MD))
         .border_1()
         .border_color(rgb(BORDER))
@@ -75,13 +77,8 @@ impl DashboardCache {
             (Metric::SoulsPerMinute, "souls.svg", "Souls/min"),
         ];
         let records = specs.map(|(metric, icon, name)| {
-            let reported = games
-                .iter()
-                .filter(|game| metric.value(game).is_some())
-                .count();
-            let best = metric
-                .record(&games)
-                .map(|(value, game)| (whole(value), game.me.hero, game.id));
+            let (best, reported) = metric.record(&games);
+            let best = best.map(|(value, game)| (whole(value), game.me.hero, game.id));
             RecordEntry {
                 icon,
                 name,
@@ -175,6 +172,10 @@ fn record_card(entry: &RecordEntry, total: usize, compact: bool) -> Div {
 
 fn hero_line(cells: [Div; 7], compact: bool) -> Div {
     let widths = [0.27, 0.075, 0.085, 0.195, 0.115, 0.115, 0.145];
+    table_line(cells, widths, compact)
+}
+
+fn table_line<const N: usize>(cells: [Div; N], widths: [f32; N], compact: bool) -> Div {
     row()
         .w_full()
         .px(dp(if compact { 10. } else { 14. }))
@@ -336,10 +337,14 @@ fn performance_panel(
     compact: bool,
 ) -> Div {
     let Some((key, baseline, scored)) = score_for(baselines, game, rank) else {
-        let unavailable = if matches!(game.result(), Outcome::Win | Outcome::Loss) {
-            "Performance is unavailable until hero averages load for this match. Check your connection or press Refresh."
-        } else {
+        let unavailable = if !matches!(game.result(), Outcome::Win | Outcome::Loss) {
             "Performance scores are shown for scored wins and losses."
+        } else if matches!(game.game_mode(), GameMode::Other(_)) {
+            "Hero averages are unavailable for this game mode."
+        } else if baseline_for(baselines, game, rank).is_some() {
+            "No reported stats can be compared with this hero’s averages."
+        } else {
+            "Performance is unavailable until hero averages load for this match. Check your connection or press Refresh."
         };
         return panel()
             .p(dp(if compact { 12. } else { 16. }))
@@ -350,31 +355,18 @@ fn performance_panel(
     let size = if compact { 13. } else { 14. };
     let value_width = if compact { 76. } else { 96. };
     let ratio_width = if compact { 58. } else { 72. };
+    let numeric = |cell: Div, width| cell.w(dp(width)).flex_none().text_right();
     let header = row()
         .py(dp(8.))
         .border_b_1()
         .border_color(rgb(BORDER))
         .child(label("Stat").flex_1())
-        .child(
-            label("This game")
-                .w(dp(value_width))
-                .flex_none()
-                .text_right(),
-        )
-        .child(
-            label("Hero avg")
-                .w(dp(value_width))
-                .flex_none()
-                .text_right(),
-        )
-        .child(label("vs avg").w(dp(ratio_width)).flex_none().text_right());
+        .child(numeric(label("This game"), value_width))
+        .child(numeric(label("Hero avg"), value_width))
+        .child(numeric(label("vs avg"), ratio_width));
     let rows = scored.drivers.into_iter().map(|driver| {
-        let value = driver
-            .value
-            .map_or_else(|| "—".into(), |v| metric_number(driver.metric, v));
-        let baseline = driver
-            .baseline
-            .map_or_else(|| "—".into(), |v| metric_number(driver.metric, v));
+        let [value, baseline] = [driver.value, driver.baseline]
+            .map(|v| v.map_or_else(|| "—".into(), |v| metric_number(driver.metric, v)));
         let (ratio, ratio_color) = match driver.ratio {
             Some(ratio) => {
                 let color = if (ratio - 1.).abs() < 0.005 {
@@ -393,24 +385,10 @@ fn performance_panel(
             .border_b_1()
             .border_color(rgb(BORDER_SUBTLE))
             .child(text(driver.metric.label(), size, TEXT).flex_1().min_w_0())
+            .child(numeric(text(value, size, TEXT), value_width).font_weight(FontWeight::SEMIBOLD))
+            .child(numeric(text(baseline, size, MUTED), value_width))
             .child(
-                text(value, size, TEXT)
-                    .w(dp(value_width))
-                    .flex_none()
-                    .text_right()
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
-            .child(
-                text(baseline, size, MUTED)
-                    .w(dp(value_width))
-                    .flex_none()
-                    .text_right(),
-            )
-            .child(
-                text(ratio, size, ratio_color)
-                    .w(dp(ratio_width))
-                    .flex_none()
-                    .text_right()
+                numeric(text(ratio, size, ratio_color), ratio_width)
                     .font_weight(FontWeight::SEMIBOLD),
             )
     });

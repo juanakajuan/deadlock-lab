@@ -185,14 +185,9 @@ pub(super) fn timeline(game: &Game, compact: bool) -> Div {
     };
     pane.child(advantage(moments, game.duration, compact))
         .child(
-            column()
+            analytics::panel_frame()
                 .w_full()
                 .flex_none()
-                .rounded(dp(RADIUS_MD))
-                .overflow_hidden()
-                .border_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(PANEL))
                 .child(
                     row()
                         .px(dp(if compact { 14. } else { 20. }))

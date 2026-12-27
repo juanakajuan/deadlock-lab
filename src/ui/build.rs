@@ -92,6 +92,10 @@ pub(super) fn bars(player: &Player, peak: u32) -> Div {
     )
 }
 
+pub(super) fn visible_items(ids: &[u32]) -> impl Iterator<Item = u32> + '_ {
+    ids.iter().copied().filter(|&id| upgrade(id).is_some())
+}
+
 pub(super) fn items(
     player: &Player,
     width: f32,
@@ -114,23 +118,21 @@ pub(super) fn items(
         .min((height - 10. + gap) / rows as f32 - gap)
         .min(28.)
         .floor();
-    area.children(ids.chunks(columns).enumerate().map(|(line, chunk)| {
+    let visible: Vec<_> = visible_items(ids).collect();
+    area.children(visible.chunks(columns).enumerate().map(|(line, chunk)| {
         row()
             .gap(dp(gap))
-            .children(chunk.iter().enumerate().filter_map(move |(index, &id)| {
-                upgrade(id)?;
+            .children(chunk.iter().enumerate().map(move |(index, &id)| {
                 let slot = line * columns + index;
-                Some(
-                    div()
-                        .id(("item", slot))
-                        .size(dp(size))
-                        .flex_none()
-                        .rounded(dp(3.))
-                        .overflow_hidden()
-                        .child(artwork(item_asset(id)).size_full())
-                        .hover(|s| s.opacity(0.8))
-                        .tooltip(item::tooltip(catalog, id)),
-                )
+                div()
+                    .id(("item", slot))
+                    .size(dp(size))
+                    .flex_none()
+                    .rounded(dp(3.))
+                    .overflow_hidden()
+                    .child(artwork(item_asset(id)).size_full())
+                    .hover(|s| s.opacity(0.8))
+                    .tooltip(item::tooltip(catalog, id))
             }))
     }))
 }

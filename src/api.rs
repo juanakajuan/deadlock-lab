@@ -1,11 +1,7 @@
 mod bulk;
 mod timeline;
 
-use std::{
-    collections::{HashMap, HashSet},
-    io::BufReader,
-    time::Duration,
-};
+use std::{collections::HashMap, io::BufReader, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use serde::{
@@ -107,11 +103,8 @@ struct Header {
     #[serde(alias = "match_result", deserialize_with = "team")]
     winning_team: Team,
     game_mode: u32,
-    #[serde(default)]
     match_mode: Option<u32>,
-    #[serde(default)]
     ranked_display_badge: Option<u32>,
-    #[serde(default)]
     ranked_delta: Option<i32>,
 }
 
@@ -363,9 +356,6 @@ fn bulk_awards(rows: Vec<BulkMatch>, account: u32) -> Vec<(u64, Option<Award>)> 
 }
 
 pub fn awards(account: u32, ids: &[u64]) -> Result<Vec<(u64, Option<Award>)>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
     let query = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
     let rows: Vec<BulkMatch> = get(&format!(
         "matches/metadata?match_ids={query}&account_ids={account}&only_filtered_players=true&include_info=false&include_player_info=false&extra_player_columns=mvp_rank&limit={}",
@@ -381,9 +371,6 @@ struct SteamProfile {
 }
 
 pub fn profiles(ids: &[u32]) -> Result<Vec<Profile>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
     let query = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let rows: Vec<SteamProfile> = get(&format!("players/steam?account_ids={query}"))?;
     Ok(rows
@@ -411,35 +398,19 @@ fn parse_ranks(rows: Vec<AccountRank>) -> Vec<(u32, Option<Rank>)> {
 }
 
 pub fn ranks(ids: &[u32]) -> Result<Vec<(u32, Option<Rank>)>> {
-    let mut seen = HashSet::new();
-    let unique: Vec<u32> = ids
-        .iter()
-        .copied()
-        .filter(|&id| id != 0 && seen.insert(id))
-        .collect();
-    if unique.is_empty() {
-        return Ok(Vec::new());
-    }
-    let query = unique
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
+    let query = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let rows: Vec<AccountRank> = get(&format!("players/rank?account_ids={query}"))?;
     Ok(parse_ranks(rows))
 }
 
 fn baseline_query(key: BaselineKey) -> Result<String> {
-    let (game_mode, match_mode) = match key.mode {
-        GameMode::Standard => ("normal", Some("unranked")),
-        GameMode::Ranked => ("normal", Some("ranked")),
-        GameMode::StreetBrawl => ("street_brawl", None),
+    let mut query = match key.mode {
+        GameMode::Standard => "game_mode=normal&match_mode=unranked",
+        GameMode::Ranked => "game_mode=normal&match_mode=ranked",
+        GameMode::StreetBrawl => "game_mode=street_brawl",
         GameMode::Other(_) => anyhow::bail!("hero averages are unavailable for this mode"),
-    };
-    let mut query = format!("game_mode={game_mode}");
-    if let Some(match_mode) = match_mode {
-        query.push_str(&format!("&match_mode={match_mode}"));
     }
+    .to_owned();
     if let Some(tier) = key.tier {
         let lower = u32::from(tier) * 10 + 1;
         let upper = u32::from(tier) * 10 + 6;
@@ -465,9 +436,7 @@ struct AnalyticsHeroStats {
 #[derive(Deserialize)]
 struct AnalyticsGameStats {
     bucket: u32,
-    #[serde(default)]
     avg_duration_s: Option<f64>,
-    #[serde(default)]
     avg_player_healing: Option<f64>,
 }
 
@@ -603,21 +572,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn history_and_scoreboard_decode_optional_match_mode() {
-        let ranked_row = json!({
-            "account_id": 5, "match_id": 100, "hero_id": 7, "start_time": 100,
+    fn ranked_row(id: u64) -> Value {
+        json!({
+            "account_id": 5, "match_id": id, "hero_id": 7, "start_time": 100,
             "game_mode": 1, "match_mode": 4, "match_duration_s": 300, "match_result": 0,
             "player_team": 0, "player_kills": 2, "player_deaths": 1, "player_assists": 3,
             "net_worth": 1000, "last_hits": 12
-        });
-        let legacy_row = json!({
-            "account_id": 5, "match_id": 101, "hero_id": 7, "start_time": 100,
-            "game_mode": 1, "match_duration_s": 300, "match_result": 0,
-            "player_team": 0, "player_kills": 2, "player_deaths": 1, "player_assists": 3,
-            "net_worth": 1000, "last_hits": 12
-        });
-        let games = history_games(vec![ranked_row, legacy_row], 5).unwrap();
+        })
+    }
+
+    #[test]
+    fn history_and_scoreboard_decode_optional_match_mode() {
+        let mut legacy_row = ranked_row(101);
+        legacy_row.as_object_mut().unwrap().remove("match_mode");
+        let games = history_games(vec![ranked_row(100), legacy_row], 5).unwrap();
         assert_eq!(games.len(), 2);
         assert_eq!(games[0].match_mode, Some(4));
         assert_eq!(games[0].game_mode(), crate::model::GameMode::Ranked);
@@ -654,29 +622,22 @@ mod tests {
 
     #[test]
     fn history_decodes_ranked_badge_and_delta_without_treating_unranked_or_invalid_as_rank() {
-        let base = json!({
-            "account_id": 5, "match_id": 100, "hero_id": 7, "start_time": 100,
-            "game_mode": 1, "match_mode": 4, "match_duration_s": 300, "match_result": 0,
-            "player_team": 0, "player_kills": 2, "player_deaths": 1, "player_assists": 3,
-            "net_worth": 1000, "last_hits": 12
-        });
-        let mut won = base.clone();
-        won["match_id"] = json!(101);
-        won["ranked_display_badge"] = json!(43);
-        won["ranked_delta"] = json!(350);
-        let mut lost = base.clone();
-        lost["match_id"] = json!(102);
-        lost["ranked_display_badge"] = json!(43);
-        lost["ranked_delta"] = json!(-175);
-        let mut placement = base.clone();
-        placement["match_id"] = json!(103);
-        placement["ranked_display_badge"] = json!(0);
-        placement["ranked_delta"] = json!(0);
-        let mut invalid = base;
-        invalid["match_id"] = json!(104);
-        invalid["ranked_display_badge"] = json!(999);
-        invalid["ranked_delta"] = json!(null);
-        let games = history_games(vec![won, lost, placement, invalid], 5).unwrap();
+        let row = |id: u64, badge: u32, delta: Option<i32>| {
+            let mut row = ranked_row(id);
+            row["ranked_display_badge"] = json!(badge);
+            row["ranked_delta"] = json!(delta);
+            row
+        };
+        let games = history_games(
+            vec![
+                row(101, 43, Some(350)),
+                row(102, 43, Some(-175)),
+                row(103, 0, Some(0)),
+                row(104, 999, None),
+            ],
+            5,
+        )
+        .unwrap();
         assert_eq!(games.len(), 4);
         assert_eq!(games[0].ranked_badge, Rank::from_badge(43));
         assert_eq!(games[0].ranked_delta, Some(350));
@@ -789,7 +750,10 @@ mod tests {
         .unwrap();
         let game = metadata.match_info.scoreboard(42, 5).unwrap().unwrap();
         assert_eq!(game.me.damage, Some(950));
-        assert_eq!(game.me.items, Some(vec![3077079169, 968099481]));
+        assert_eq!(
+            game.me.items,
+            Some(vec![2656490109, 2656490109, 3077079169, 968099481])
+        );
         assert_eq!(game.players()[0].items, Some(vec![1548066885]));
         assert_eq!(game.players()[2].items, Some(vec![]));
         let events: Vec<_> = game

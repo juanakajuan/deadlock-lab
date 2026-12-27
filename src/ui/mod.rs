@@ -84,11 +84,7 @@ const RADIUS_MD: f32 = 8.;
 const RADIUS_LG: f32 = 12.;
 
 static HEROES: LazyLock<HashMap<u32, SharedString>> = LazyLock::new(|| {
-    let raw: HashMap<u32, String> =
-        serde_json::from_str(include_str!("../../assets/heroes.json")).expect("bundled hero names");
-    raw.into_iter()
-        .map(|(id, name)| (id, name.into()))
-        .collect()
+    serde_json::from_str(include_str!("../../assets/heroes.json")).expect("bundled hero names")
 });
 
 static HERO_PORTRAITS: LazyLock<HashMap<u32, (SharedString, SharedString)>> = LazyLock::new(|| {
@@ -112,10 +108,10 @@ static ITEM_ASSETS: LazyLock<HashMap<u32, SharedString>> = LazyLock::new(|| {
         .collect()
 });
 
-static RANK_ASSETS: LazyLock<HashMap<u32, SharedString>> = LazyLock::new(|| {
-    (1..=11u32)
-        .flat_map(|tier| (1..=6u32).map(move |sub| tier * 10 + sub))
-        .map(|badge| (badge, SharedString::from(format!("ranks/{badge}.webp"))))
+static RANK_ASSETS: LazyLock<HashMap<u8, SharedString>> = LazyLock::new(|| {
+    (0..=u32::from(u8::MAX))
+        .filter_map(Rank::from_badge)
+        .map(|rank| (rank.badge(), rank.asset_path().into()))
         .collect()
 });
 
@@ -127,10 +123,7 @@ fn hero_name(id: u32) -> SharedString {
 }
 
 fn item_asset(id: u32) -> SharedString {
-    ITEM_ASSETS
-        .get(&id)
-        .cloned()
-        .unwrap_or_else(|| format!("items/{id}.webp").into())
+    ITEM_ASSETS[&id].clone()
 }
 
 fn artwork(path: impl Into<SharedString>) -> Img {
@@ -146,11 +139,7 @@ fn portrait(id: u32, small: bool) -> Img {
 }
 
 fn rank_icon(rank: Rank, size: f32) -> Img {
-    let path = RANK_ASSETS
-        .get(&u32::from(rank.badge()))
-        .cloned()
-        .unwrap_or_else(|| rank.asset_path().into());
-    artwork(path)
+    artwork(RANK_ASSETS[&rank.badge()].clone())
         .size(dp(size))
         .object_fit(ObjectFit::Contain)
         .flex_none()
@@ -330,7 +319,6 @@ fn label(s: impl Into<SharedString>) -> Div {
     text(s, 12., MUTED).font_weight(FontWeight::SEMIBOLD)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum BadgeTone {
     Identity,
     Mvp,
@@ -371,7 +359,6 @@ fn icon(name: &'static str, size: f32, color: u32) -> Svg {
         .flex_none()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Arrow {
     Down,
     Left,
@@ -384,7 +371,6 @@ fn arrow(direction: Arrow, size: f32, color: u32) -> Svg {
     icon("arrow.svg", size, color).with_transformation(Transformation::rotate(percentage(turns)))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonKind {
     Primary,
     Secondary,
@@ -426,10 +412,7 @@ fn duration(seconds: u32) -> String {
 }
 
 fn mode_label(mode: GameMode) -> SharedString {
-    match mode.label() {
-        std::borrow::Cow::Borrowed(name) => name.into(),
-        std::borrow::Cow::Owned(name) => name.into(),
-    }
+    mode.label().into()
 }
 
 impl Game {
@@ -521,12 +504,6 @@ impl PaneView {
             cache: PaneCache::default(),
         }
     }
-
-    fn invalidate(&mut self) {
-        self.cache.history = None;
-        self.cache.shop = None;
-        self.cache.analytics = None;
-    }
 }
 
 impl Render for PaneView {
@@ -538,23 +515,19 @@ impl Render for PaneView {
             let compact = viewport.width < px(COMPACT_WIDTH);
             match slot {
                 PaneSlot::Toolbar => tracker.toolbar(compact, cx),
-                PaneSlot::History => match tracker.feed.as_ref() {
-                    Some(feed) => {
-                        tracker.history(feed, compact, viewport.height, &mut cache.history, cx)
-                    }
-                    None => column().size_full(),
-                },
+                PaneSlot::History => {
+                    let feed = tracker.feed.as_ref().expect("history requires a feed");
+                    tracker.history(feed, compact, viewport.height, &mut cache.history, cx)
+                }
                 PaneSlot::Saved => tracker.saved_sidebar(compact, cx),
-                PaneSlot::Details => match tracker.feed.as_ref() {
-                    Some(feed) => {
-                        let game = match tracker.view {
-                            View::Saved => tracker.saved.selected_game(),
-                            _ => feed.game(),
-                        };
-                        tracker.details(feed, game, viewport, &mut cache.analytics, cx)
-                    }
-                    None => column().size_full(),
-                },
+                PaneSlot::Details => {
+                    let feed = tracker.feed.as_ref().expect("details require a feed");
+                    let game = match tracker.view {
+                        View::Saved => tracker.saved.selected_game(),
+                        _ => feed.game(),
+                    };
+                    tracker.details(feed, game, viewport, &mut cache.analytics, cx)
+                }
                 PaneSlot::Shop => {
                     let width = builder::Builder::shop_width(viewport);
                     tracker.item_store(width, &mut cache.shop, cx)
@@ -584,7 +557,7 @@ impl PaneViews {
             let tracker = cx.entity();
             cx.new(|cx| {
                 cx.observe(&tracker, |view: &mut PaneView, _, cx| {
-                    view.invalidate();
+                    view.cache = PaneCache::default();
                     cx.notify();
                 })
                 .detach();
@@ -622,22 +595,19 @@ impl PaneViews {
             .cached(StyleRefinement::default().w_full().h(dp(64.)).flex_none())
     }
 
+    fn sidebar_style(compact: bool) -> StyleRefinement {
+        StyleRefinement::default()
+            .w(dp(if compact { 308. } else { 344. }))
+            .h_full()
+            .flex_none()
+    }
+
     fn history_cached(&self, compact: bool) -> AnyView {
-        AnyView::from(self.history.clone()).cached(
-            StyleRefinement::default()
-                .w(dp(if compact { 308. } else { 344. }))
-                .h_full()
-                .flex_none(),
-        )
+        AnyView::from(self.history.clone()).cached(Self::sidebar_style(compact))
     }
 
     fn saved_cached(&self, compact: bool) -> AnyView {
-        AnyView::from(self.saved.clone()).cached(
-            StyleRefinement::default()
-                .w(dp(if compact { 308. } else { 344. }))
-                .h_full()
-                .flex_none(),
-        )
+        AnyView::from(self.saved.clone()).cached(Self::sidebar_style(compact))
     }
 
     fn details_cached(&self) -> AnyView {
@@ -718,10 +688,6 @@ impl Tracker {
             tracker.account = Some(AccountEntry::default());
         }
         tracker
-    }
-
-    fn pane_entity_id(&self, pane: Pane) -> EntityId {
-        self.panes.entity_id(pane)
     }
 
     fn connect(&mut self, id: u32, cx: &mut Context<Self>) {
@@ -833,20 +799,17 @@ impl Tracker {
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
-        if let Some(entry) = &mut self.account {
-            let value = cx
-                .read_from_clipboard()
-                .and_then(|item| item.text())
-                .unwrap_or_default();
-            let value = value.trim();
-            entry.input = if value.len() <= 512 {
-                value.to_owned()
-            } else {
-                String::new()
-            };
-            entry.invalid = account_id(&entry.input).is_none();
+        if let Some(entry) = &mut self.account
+            && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+        {
+            let value = text.trim();
+            if value.is_empty() || value.len() > 512 {
+                return;
+            }
+            entry.input = value.to_owned();
+            entry.invalid = account_id(value).is_none();
+            cx.notify();
         }
-        cx.notify();
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -884,23 +847,27 @@ impl Tracker {
         window.focus(&self.focus);
         if self.settings_open {
             if key.key == "escape" || key.key == "enter" {
-                self.settings_open = false;
-                cx.notify();
+                self.close_settings(cx);
             }
             return;
         }
         if let Some(entry) = &mut self.account {
             match key.key.as_str() {
                 "escape" if self.feed.is_some() => self.account = None,
-                "enter" => self.submit(cx),
-                "v" if modified => self.paste(cx),
+                "enter" => return self.submit(cx),
+                "v" if modified => return self.paste(cx),
                 "a" if modified => *entry = AccountEntry::default(),
                 "backspace" => {
                     if entry.input.pop().is_some() {
                         entry.invalid = false;
                     }
                 }
-                n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && entry.input.len() < 20 => {
+                n if !modified
+                    && !key.modifiers.alt
+                    && n.len() == 1
+                    && n.as_bytes()[0].is_ascii_digit()
+                    && entry.input.len() < 20 =>
+                {
                     entry.input.push_str(n);
                     entry.invalid = false;
                 }
@@ -930,7 +897,8 @@ impl Tracker {
                         .iter()
                         .position(|&i| Some(games[i].id) == feed.selected);
                     let index = match (key.key.as_str(), pos) {
-                        ("up", Some(i)) => i.saturating_sub(1),
+                        ("up", Some(0)) => return,
+                        ("up", Some(i)) => i - 1,
                         ("up", None) => indices.len() - 1,
                         (_, Some(i)) => i + 1,
                         (_, None) => 0,
@@ -1163,11 +1131,9 @@ impl Tracker {
                 }
             }
         };
+        let field = row().flex_1().min_w_0();
         let input_content = if entry.input.is_empty() {
-            row()
-                .flex_1()
-                .min_w_0()
-                .items_center()
+            field
                 .child(
                     div()
                         .w(dp(1.))
@@ -1178,11 +1144,7 @@ impl Tracker {
                 )
                 .child(ellipsis("Friend code or SteamID64", 15., MUTED))
         } else {
-            row()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .child(ellipsis(entry.input.clone(), 16., TEXT))
+            field.child(ellipsis(entry.input.clone(), 16., TEXT))
         };
         scrim()
             .when(self.feed.is_some(), |r| {
@@ -1323,31 +1285,24 @@ impl Render for Tracker {
             .capture_any_mouse_down(cx.listener(|v, _, window, _| window.focus(&v.focus)))
             .child(self.panes.toolbar_cached())
             .map(|root| {
-                let content = match (self.view, self.feed.is_some()) {
-                    (View::Builds, _) => self.builds_view(viewport, cx),
+                let sidebar = match (self.view, self.feed.is_some()) {
+                    (View::Builds, _) => return root.child(self.builds_view(viewport, cx)),
                     (_, false) => return root,
-                    (View::History, true) => div()
+                    (View::History, true) => self.panes.history_cached(compact),
+                    (View::Saved, true) if self.saved.has_list() => {
+                        self.panes.saved_cached(compact)
+                    }
+                    (View::Saved, true) => return root.child(self.saved_empty()),
+                };
+                root.child(
+                    div()
                         .flex()
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .child(self.panes.history_cached(compact))
+                        .child(sidebar)
                         .child(self.panes.details_cached()),
-                    (View::Saved, true) => {
-                        if self.saved.has_list() {
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_h_0()
-                                .w_full()
-                                .child(self.panes.saved_cached(compact))
-                                .child(self.panes.details_cached())
-                        } else {
-                            self.saved_empty()
-                        }
-                    }
-                };
-                root.child(content)
+                )
             })
             .when(self.show_scroll_overlay(), |root| {
                 root.child(self.panes.overlay.clone())

@@ -1,5 +1,7 @@
+mod common;
+
 use ra_ap_rustc_lexer::{TokenKind, tokenize};
-use std::{fs, path::Path};
+use std::path::Path;
 
 const REVIEWED: &[(&str, &str)] = &[
     (
@@ -19,28 +21,13 @@ const REVIEWED: &[(&str, &str)] = &[
 #[test]
 fn no_comments() {
     let mut violations = Vec::new();
-    scan(Path::new("src"), &mut violations);
+    common::scan(Path::new("src"), offending_lines, &mut violations);
     violations.sort();
     assert!(
         violations.is_empty(),
         "Remove these comments. Express the intent in names or tests instead:\n{}",
         violations.join("\n")
     );
-}
-
-fn scan(dir: &Path, violations: &mut Vec<String>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            scan(&path, violations);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            let source = fs::read_to_string(&path).unwrap();
-            for line in offending_lines(&path, &source) {
-                violations.push(format!("{}:{line}", path.display()));
-            }
-        }
-    }
 }
 
 fn offending_lines(path: &Path, mut source: &str) -> Vec<usize> {
@@ -91,8 +78,8 @@ fn legal_header(body: &str) -> bool {
 }
 
 fn reference_link(word: &str) -> bool {
+    let word = word.trim_start_matches(['<', '(']);
     let Some(url) = word
-        .trim_start_matches(['<', '('])
         .strip_prefix("https://")
         .or_else(|| word.strip_prefix("http://"))
     else {
@@ -133,7 +120,7 @@ fn allows_legal_headers_and_reference_links_only() {
     let source = "// Copyright 2026 Deadlock Lab
 /* SPDX-License-Identifier: MIT */
 fn f() {}
-// See https://github.com/org/repo/issues/123
+// See (http://github.com/org/repo/issues/123)
 /* https://www.rfc-editor.org/rfc/rfc9110.html */
 // https://example.com/issues/open
 // Copyright is not a header here
