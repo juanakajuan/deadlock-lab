@@ -7,8 +7,10 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 
 use crate::{
     averages::HeroAverages,
@@ -208,11 +210,21 @@ struct HistoryEntry {
     line: Line,
 }
 
-fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HistoryRow {
+    Entry(HistoryEntry),
+    Malformed(IgnoredAny),
+}
+
+fn history_games(rows: Vec<HistoryRow>, account: u32) -> Result<Vec<Game>> {
     let empty = rows.is_empty();
     let games: Vec<_> = rows
         .into_iter()
-        .filter_map(|row| serde_json::from_value::<HistoryEntry>(row).ok())
+        .filter_map(|row| match row {
+            HistoryRow::Entry(entry) => Some(entry),
+            HistoryRow::Malformed(_) => None,
+        })
         .filter(|row| row.line.account_id == account)
         .map(|row| row.header.game(row.line.player(None), None))
         .collect();
@@ -481,7 +493,11 @@ pub fn baselines(key: BaselineKey) -> Result<HeroAverages> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
+        super::history_games(serde_json::from_value(Value::Array(rows))?, account)
+    }
 
     #[test]
     fn only_dropped_requests_and_server_faults_retry_early() {
