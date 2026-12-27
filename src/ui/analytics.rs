@@ -3,6 +3,7 @@ mod stats;
 mod tests;
 
 use super::*;
+use crate::performance::{BaselineMap, PerformanceMetric, score_for};
 use stats::{Metric, heroes, highlights, previous, scored};
 use std::cmp::Ordering;
 
@@ -316,7 +317,144 @@ fn difference(metric: Metric, current: Option<f64>, average: Option<f64>, size: 
     text(format!("{delta:+.1}"), size, color).font_weight(FontWeight::SEMIBOLD)
 }
 
-pub(super) fn comparison(games: &[Game], game: &Game, compact: bool) -> Div {
+fn metric_number(metric: PerformanceMetric, value: f64) -> String {
+    match metric {
+        PerformanceMetric::Kda => format!("{value:.2}"),
+        _ => whole(value),
+    }
+}
+
+fn performance_panel(
+    baselines: &BaselineMap,
+    rank: Option<Rank>,
+    game: &Game,
+    compact: bool,
+) -> Div {
+    let Some((key, baseline, scored)) = score_for(baselines, game, rank) else {
+        let unavailable = if matches!(game.result(), Outcome::Win | Outcome::Loss) {
+            "Performance is unavailable until hero averages load for this match. Check your connection or press Refresh."
+        } else {
+            "Performance scores are shown for scored wins and losses."
+        };
+        return panel()
+            .p(dp(if compact { 12. } else { 16. }))
+            .gap(dp(8.))
+            .child(heading("Performance score", 19.))
+            .child(body(unavailable, 13., MUTED));
+    };
+    let size = if compact { 13. } else { 14. };
+    let value_width = if compact { 76. } else { 96. };
+    let ratio_width = if compact { 58. } else { 72. };
+    let header = row()
+        .py(dp(8.))
+        .border_b_1()
+        .border_color(rgb(BORDER))
+        .child(label("Stat").flex_1())
+        .child(
+            label("This game")
+                .w(dp(value_width))
+                .flex_none()
+                .text_right(),
+        )
+        .child(
+            label("Hero avg")
+                .w(dp(value_width))
+                .flex_none()
+                .text_right(),
+        )
+        .child(label("vs avg").w(dp(ratio_width)).flex_none().text_right());
+    let rows = scored.drivers.into_iter().map(|driver| {
+        let value = driver
+            .value
+            .map_or_else(|| "—".into(), |v| metric_number(driver.metric, v));
+        let baseline = driver
+            .baseline
+            .map_or_else(|| "—".into(), |v| metric_number(driver.metric, v));
+        let (ratio, ratio_color) = match driver.ratio {
+            Some(ratio) => {
+                let color = if (ratio - 1.).abs() < 0.005 {
+                    MUTED
+                } else if ratio > 1. {
+                    WIN
+                } else {
+                    LOSS
+                };
+                (format!("{ratio:.2}×"), color)
+            }
+            None => ("—".into(), MUTED),
+        };
+        row()
+            .py(dp(7.))
+            .border_b_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .child(text(driver.metric.label(), size, TEXT).flex_1().min_w_0())
+            .child(
+                text(value, size, TEXT)
+                    .w(dp(value_width))
+                    .flex_none()
+                    .text_right()
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(
+                text(baseline, size, MUTED)
+                    .w(dp(value_width))
+                    .flex_none()
+                    .text_right(),
+            )
+            .child(
+                text(ratio, size, ratio_color)
+                    .w(dp(ratio_width))
+                    .flex_none()
+                    .text_right()
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+    });
+    panel()
+        .p(dp(if compact { 12. } else { 16. }))
+        .gap(dp(9.))
+        .child(
+            row()
+                .justify_between()
+                .gap(dp(12.))
+                .child(
+                    row()
+                        .gap(dp(10.))
+                        .child(heading(format!("Performance {:.0}", scored.score), 20.))
+                        .child(label("SCORE")),
+                )
+                .child(
+                    text(
+                        format!("{}  ·  {} hero games", key.label(), grouped(baseline.matches)),
+                        12.,
+                        MUTED,
+                    )
+                    .text_right(),
+                ),
+        )
+        .child(body(
+            "50 is the hero average and 100 is double the average. Each reported stat has equal weight; deaths count through KDA.",
+            12.,
+            TEXT_SECONDARY,
+        ))
+        .child(header)
+        .children(rows)
+        .child(body(
+            format!(
+                "{} of 5 stats used. Missing stats are ignored, not counted as zero; ratios are capped at 2× for scoring.",
+                scored.used
+            ),
+            12.,
+            MUTED,
+        ))
+}
+
+pub(super) fn comparison(
+    games: &[Game],
+    baselines: &BaselineMap,
+    rank: Option<Rank>,
+    game: &Game,
+    compact: bool,
+) -> Div {
     let prior = previous(games, game);
     let noun = if prior.len() == 1 { "game" } else { "games" };
     let scope = format!(
@@ -325,11 +463,12 @@ pub(super) fn comparison(games: &[Game], game: &Game, compact: bool) -> Div {
         game.game_mode().label(),
         prior.len()
     );
-    let view = column().w_full().flex_none().gap(dp(10.)).child(title(
-        "Personal comparison",
-        scope,
-        compact,
-    ));
+    let view = column()
+        .w_full()
+        .flex_none()
+        .gap(dp(10.))
+        .child(title("Personal comparison", scope, compact))
+        .child(performance_panel(baselines, rank, game, compact).mt(dp(4.)));
     if prior.is_empty() {
         return view.child(body(
             "No earlier scored games loaded for this hero and mode.",

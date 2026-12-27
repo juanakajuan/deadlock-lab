@@ -1,4 +1,5 @@
 use super::*;
+use crate::performance;
 use chrono::{DateTime, Local, NaiveDate};
 use std::{ops::Range, rc::Rc};
 
@@ -464,15 +465,13 @@ impl Tracker {
                 count,
                 cx.processor(move |view, range: Range<usize>, _, cx| {
                     let feed = view.feed.as_ref().unwrap();
+                    let rank = feed.book.ranks.get(&feed.account).copied();
                     range
                         .map(|i| {
-                            Self::history_row(
-                                &feed.book.games[indices[i]],
-                                feed.selected,
-                                compact,
-                                now,
-                                cx,
-                            )
+                            let game = &feed.book.games[indices[i]];
+                            let score = performance::score_for(&feed.book.baselines, game, rank)
+                                .map(|(_, _, score)| score.score);
+                            Self::history_row(game, feed.selected, compact, now, score, cx)
                         })
                         .collect()
                 }),
@@ -577,10 +576,12 @@ impl Tracker {
         selected: Option<u64>,
         compact: bool,
         now: i64,
+        score: Option<f64>,
         cx: &Context<Self>,
     ) -> Div {
         let id = game.id;
         let selected = selected == Some(id);
+        let score = score.map_or_else(|| "—".into(), |score| format!("{score:.0}"));
         let card = row()
             .id(("game", id))
             .relative()
@@ -648,11 +649,14 @@ impl Tracker {
                     .flex_none()
                     .items_end()
                     .pr(dp(if compact { 10. } else { 12. }))
-                    .gap(dp(4.))
+                    .gap(dp(2.))
                     .child(
-                        text(game.kda(), if compact { 14. } else { 15. }, TEXT)
-                            .font_weight(FontWeight::SEMIBOLD),
+                        row().gap(dp(4.)).child(label("SCORE")).child(
+                            text(score, if compact { 14. } else { 15. }, TEXT)
+                                .font_weight(FontWeight::SEMIBOLD),
+                        ),
                     )
+                    .child(text(game.kda(), 13., TEXT_SECONDARY))
                     .child(text(ago(game, now), 12., MUTED)),
             )
             .on_click(cx.listener(move |v, _, _, cx| {

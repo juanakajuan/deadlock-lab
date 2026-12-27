@@ -6,7 +6,7 @@ const GAME_MODE_NORMAL: u32 = 1;
 const GAME_MODE_STREET_BRAWL: u32 = 4;
 const MATCH_MODE_RANKED: u32 = 4;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub enum GameMode {
     Standard,
     Ranked,

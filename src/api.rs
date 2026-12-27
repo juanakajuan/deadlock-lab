@@ -1,12 +1,18 @@
 mod timeline;
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::model::{Award, Game, Outcome, Player, Profile, Rank, Team};
+use crate::{
+    model::{Award, Game, GameMode, Outcome, Player, Profile, Rank, Team},
+    performance::{BaselineKey, HeroBaseline},
+};
 
 pub(crate) fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
     Ok(ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
@@ -293,6 +299,98 @@ pub fn ranks(ids: &[u32]) -> Result<Vec<(u32, Option<Rank>)>> {
         .join(",");
     let rows: Vec<AccountRank> = get(&format!("players/rank?account_ids={query}"))?;
     Ok(parse_ranks(rows))
+}
+
+fn baseline_query(key: BaselineKey) -> Result<String> {
+    let (game_mode, match_mode) = match key.mode {
+        GameMode::Standard => ("normal", Some("unranked")),
+        GameMode::Ranked => ("normal", Some("ranked")),
+        GameMode::StreetBrawl => ("street_brawl", None),
+        GameMode::Other(_) => anyhow::bail!("hero averages are unavailable for this mode"),
+    };
+    let mut query = format!("game_mode={game_mode}");
+    if let Some(match_mode) = match_mode {
+        query.push_str(&format!("&match_mode={match_mode}"));
+    }
+    if let Some(tier) = key.tier {
+        let lower = u32::from(tier) * 10 + 1;
+        let upper = u32::from(tier) * 10 + 6;
+        query.push_str(&format!(
+            "&min_average_badge={lower}&max_average_badge={upper}"
+        ));
+    }
+    Ok(query)
+}
+
+#[derive(Deserialize)]
+struct AnalyticsHeroStats {
+    hero_id: u32,
+    matches: u64,
+    total_kills: u64,
+    total_deaths: u64,
+    total_assists: u64,
+    total_net_worth: u64,
+    total_player_damage: u64,
+    total_boss_damage: u64,
+}
+
+#[derive(Deserialize)]
+struct AnalyticsGameStats {
+    bucket: u32,
+    #[serde(default)]
+    avg_duration_s: Option<f64>,
+    #[serde(default)]
+    avg_player_healing: Option<f64>,
+}
+
+fn combine_baselines(
+    hero_rows: Vec<AnalyticsHeroStats>,
+    game_rows: Vec<AnalyticsGameStats>,
+) -> HashMap<u32, HeroBaseline> {
+    let game_rows: HashMap<u32, AnalyticsGameStats> =
+        game_rows.into_iter().map(|row| (row.bucket, row)).collect();
+    hero_rows
+        .into_iter()
+        .filter_map(|row| {
+            let matches = row.matches;
+            if matches == 0 {
+                return None;
+            }
+            let games = game_rows.get(&row.hero_id);
+            let matches_f = matches as f64;
+            let per_match = |total: u64| total as f64 / matches_f;
+            let kda = Some(
+                (per_match(row.total_kills) + per_match(row.total_assists))
+                    / per_match(row.total_deaths).max(1.),
+            );
+            let duration = games
+                .and_then(|games| games.avg_duration_s)
+                .filter(|duration| *duration > 0.);
+            let per_minute = |average: f64| duration.map(|duration| average * 60. / duration);
+            Some((
+                row.hero_id,
+                HeroBaseline {
+                    matches,
+                    kda,
+                    souls_per_min: per_minute(per_match(row.total_net_worth)),
+                    damage_per_min: per_minute(per_match(row.total_player_damage)),
+                    objective_damage_per_min: per_minute(per_match(row.total_boss_damage)),
+                    healing_per_min: games
+                        .and_then(|games| games.avg_player_healing)
+                        .and_then(per_minute),
+                },
+            ))
+        })
+        .collect()
+}
+
+pub fn baselines(key: BaselineKey) -> Result<HashMap<u32, HeroBaseline>> {
+    let query = baseline_query(key)?;
+    let hero_rows: Vec<AnalyticsHeroStats> =
+        get(&format!("analytics/hero-stats?bucket=no_bucket&{query}"))?;
+    let game_rows: Vec<AnalyticsGameStats> =
+        get(&format!("analytics/game-stats?bucket=hero&{query}")).unwrap_or_default();
+    Ok(combine_baselines(hero_rows, game_rows))
 }
 
 #[cfg(test)]
@@ -611,6 +709,81 @@ mod tests {
                 (14, None),
             ]
         );
+    }
+
+    #[test]
+    fn baseline_query_scopes_ranked_by_rank_tier_and_uses_game_mode_for_other_modes() {
+        assert_eq!(
+            baseline_query(BaselineKey::mode(GameMode::Standard)).unwrap(),
+            "game_mode=normal&match_mode=unranked"
+        );
+        assert_eq!(
+            baseline_query(BaselineKey {
+                mode: GameMode::Ranked,
+                tier: Some(9),
+            })
+            .unwrap(),
+            "game_mode=normal&match_mode=ranked&min_average_badge=91&max_average_badge=96"
+        );
+        assert_eq!(
+            baseline_query(BaselineKey::mode(GameMode::Ranked)).unwrap(),
+            "game_mode=normal&match_mode=ranked"
+        );
+        assert_eq!(
+            baseline_query(BaselineKey::mode(GameMode::StreetBrawl)).unwrap(),
+            "game_mode=street_brawl"
+        );
+        assert!(baseline_query(BaselineKey::mode(GameMode::Other(99))).is_err());
+    }
+
+    #[test]
+    fn baselines_combine_totals_and_duration_without_inventing_missing_averages() {
+        let hero_rows: Vec<AnalyticsHeroStats> = serde_json::from_value(json!([
+            {
+                "hero_id": 7, "matches": 10, "total_kills": 50, "total_deaths": 40,
+                "total_assists": 90, "total_net_worth": 1200000, "total_player_damage": 250000,
+                "total_boss_damage": 50000
+            },
+            {
+                "hero_id": 8, "matches": 0, "total_kills": 1, "total_deaths": 1,
+                "total_assists": 1, "total_net_worth": 1, "total_player_damage": 1,
+                "total_boss_damage": 1
+            },
+            {
+                "hero_id": 9, "matches": 5, "total_kills": 1, "total_deaths": 1,
+                "total_assists": 1, "total_net_worth": 1, "total_player_damage": 1,
+                "total_boss_damage": 1
+            },
+            {
+                "hero_id": 10, "matches": 2, "total_kills": 4, "total_deaths": 2,
+                "total_assists": 2, "total_net_worth": 2000, "total_player_damage": 1000,
+                "total_boss_damage": 500
+            }
+        ]))
+        .unwrap();
+        let game_rows: Vec<AnalyticsGameStats> = serde_json::from_value(json!([
+            {"bucket": 7, "avg_duration_s": 1200.0, "avg_player_healing": 5000.0},
+            {"bucket": 8, "avg_duration_s": 1200.0, "avg_player_healing": 0.0},
+            {"bucket": 9, "avg_duration_s": null, "avg_player_healing": 100.0}
+        ]))
+        .unwrap();
+        let baselines = combine_baselines(hero_rows, game_rows);
+        assert_eq!(baselines.len(), 3);
+        let hero = &baselines[&7];
+        assert_eq!(hero.matches, 10);
+        assert_eq!(hero.kda, Some((5. + 9.) / 4.));
+        assert_eq!(hero.souls_per_min, Some(6000.));
+        assert_eq!(hero.damage_per_min, Some(1250.));
+        assert_eq!(hero.objective_damage_per_min, Some(250.));
+        assert_eq!(hero.healing_per_min, Some(250.));
+        let untimed = &baselines[&9];
+        assert!((untimed.kda.unwrap() - 0.4).abs() < 1e-9);
+        assert_eq!(untimed.souls_per_min, None);
+        assert_eq!(untimed.healing_per_min, None);
+        let missing_game_rows = &baselines[&10];
+        assert_eq!(missing_game_rows.kda, Some(3.));
+        assert_eq!(missing_game_rows.souls_per_min, None);
+        assert_eq!(missing_game_rows.healing_per_min, None);
     }
 
     #[test]
