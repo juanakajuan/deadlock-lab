@@ -19,7 +19,7 @@ Linux tools: Bash, Xvfb with -displayfd, xdotool, ImageMagick import, Tesseract 
 
 This checkout also supports a local tool cache in ignored `.audit/x`: extracted Arch package trees for Xvfb, xdotool and vulkan-swrast under usr/ plus eng.traineddata at the cache root. Use only trusted tools. The cache overrides system paths if its usr/bin exists.
 
-Each run gets a separate X server, home and XDG directories. The helper clears account and log overrides. Concurrent runs can share an unchanged build, never a display or data directory. Ready means the owned window shows **Track your finished matches** in ready.png. This proves X11 startup, not native Wayland, GPU acceleration or Steam discovery.
+Each run gets a separate X server, home and XDG directories. The helper clears account and log overrides. Concurrent runs can share an unchanged build, never a display or data directory. Rendering and OCR run without worker threads to leave cores free for other agents. Set `LP_NUM_THREADS` or `OMP_THREAD_LIMIT` to override this. Ready means the owned window shows **Track your finished matches** in ready.png. This proves X11 startup, not native Wayland, GPU acceleration or Steam discovery.
 
 ## Doctor
 
