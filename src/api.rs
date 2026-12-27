@@ -1,3 +1,4 @@
+mod bulk;
 mod timeline;
 
 use std::{
@@ -6,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{DeserializeOwned, IgnoredAny},
@@ -19,11 +20,18 @@ use crate::{
     performance::{BaselineKey, HeroBaseline},
 };
 
+const TIMEOUT: Duration = Duration::from_secs(15);
+const NARROW_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub(crate) fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
+    get_within(path, TIMEOUT)
+}
+
+fn get_within<T: DeserializeOwned>(path: &str, timeout: Duration) -> Result<T> {
     let mut response = ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
         .header("User-Agent", "DeadlockLab/0.1")
         .config()
-        .timeout_global(Some(Duration::from_secs(15)))
+        .timeout_global(Some(timeout))
         .build()
         .call()?;
     decode(response.body_mut())
@@ -66,7 +74,7 @@ pub(crate) fn get_if_changed<T: DeserializeOwned>(
     }
     let mut response = request
         .config()
-        .timeout_global(Some(Duration::from_secs(15)))
+        .timeout_global(Some(TIMEOUT))
         .build()
         .call()?;
     if response.status() == ureq::http::StatusCode::NOT_MODIFIED {
@@ -303,6 +311,24 @@ impl MatchInfo {
 pub fn scoreboard(id: u64, account: u32, steam: bool) -> Result<Option<Game>> {
     let metadata: Metadata = get(&format!("matches/{id}/metadata?disable_steam={}", !steam))?;
     metadata.match_info.scoreboard(id, account)
+}
+
+fn rate_limited(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(ureq::Error::StatusCode(429)))
+}
+
+pub fn listed_scoreboard(id: u64, account: u32) -> Result<Option<Game>> {
+    bulk::matches(&[id], NARROW_TIMEOUT)
+        .and_then(|rows| {
+            let row = rows.into_iter().next().context("no usable bulk row")?;
+            row.scoreboard(id, account)
+        })
+        .or_else(|error| {
+            if rate_limited(&error) {
+                return Err(error);
+            }
+            scoreboard(id, account, false)
+        })
 }
 
 #[derive(Deserialize)]

@@ -334,7 +334,15 @@ impl Feed {
             return;
         }
         let account = self.account;
-        self.send(move || Event::Details(id, api::scoreboard(id, account, steam)));
+        let listed = self.book.games.iter().any(|g| g.id == id);
+        self.send(move || {
+            let result = if listed && !steam {
+                api::listed_scoreboard(id, account)
+            } else {
+                api::scoreboard(id, account, steam)
+            };
+            Event::Details(id, result)
+        });
     }
 
     fn sync_selected(&mut self, now: Instant) {
