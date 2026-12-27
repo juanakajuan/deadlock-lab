@@ -1,5 +1,9 @@
 # Project Rules
 
+## Pull Requests
+
+Open a PR only when the user asks; never open one automatically.
+
 ## Shipping Shortcut ("ship it")
 
 When the user says **"ship it"** (case-insensitive):
