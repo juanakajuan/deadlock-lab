@@ -12,6 +12,7 @@ pub(super) struct Entry {
     pub(super) hero: Option<u32>,
     pub(super) title: SharedString,
     pub(super) selected: bool,
+    pub(super) detail: Option<(SharedString, u32)>,
 }
 
 #[derive(Default)]
@@ -31,7 +32,11 @@ impl Tracker {
     fn menu_entries(&self) -> Option<Vec<Entry>> {
         match self.view {
             View::History => self.hero_filter_entries(),
-            View::Builds => self.builder.menu_entries(),
+            View::Builds => self.builder.menu_entries(
+                self.feed
+                    .as_ref()
+                    .map_or(&[][..], |feed| feed.book.games.as_slice()),
+            ),
             View::Saved => None,
         }
     }
@@ -105,9 +110,16 @@ impl Tracker {
             })
             .children(entries.into_iter().enumerate().map(|(index, entry)| {
                 let active = index == self.menu.active;
+                let Entry {
+                    choice,
+                    hero,
+                    title,
+                    selected,
+                    detail,
+                } = entry;
                 row()
                     .id(("menu-entry", index))
-                    .h(dp(34.))
+                    .h(dp(if detail.is_some() { 46. } else { 34. }))
                     .flex_none()
                     .px(dp(7.))
                     .gap(dp(8.))
@@ -119,17 +131,25 @@ impl Tracker {
                     } else {
                         rgba(0x00000000)
                     })
-                    .when(entry.selected, |r| r.bg(rgb(GOLD_SURFACE)))
+                    .when(selected, |r| r.bg(rgb(GOLD_SURFACE)))
                     .hover(|s| s.bg(rgb(SURFACE_HOVER)))
-                    .when_some(entry.hero, |r, hero| {
+                    .when_some(hero, |r, hero| {
                         r.child(
                             portrait(hero, true)
                                 .size(dp(24.))
                                 .object_fit(ObjectFit::Contain),
                         )
                     })
-                    .child(ellipsis(entry.title, 14., TEXT).flex_1())
-                    .on_click(cx.listener(move |v, _, _, cx| v.choose(entry.choice, cx)))
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .child(ellipsis(title, 14., TEXT))
+                            .when_some(detail, |c, (detail, color)| {
+                                c.child(ellipsis(detail, 12., color))
+                            }),
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| v.choose(choice, cx)))
             }))
     }
 }

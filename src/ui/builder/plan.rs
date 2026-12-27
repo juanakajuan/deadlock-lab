@@ -5,6 +5,17 @@ impl Tracker {
         let b = &self.builder;
         let card_width = item::card_width(width - 2. * (1. + 12. + 1. + 10.));
         let draft = &b.library.draft;
+        let loaded = self
+            .feed
+            .as_ref()
+            .map_or(&[][..], |feed| feed.book.games.as_slice());
+        let record = draft.record(loaded);
+        let record_line = if self.feed.is_some() {
+            record_summary(record)
+        } else {
+            ("Track an account to see saved-build records.".into(), MUTED)
+        };
+        let record_tooltip = record_tip(record, loaded.len());
         let cost = b
             .catalog
             .core_cost(draft.stages[..STAGES.len() - 1].iter().flatten().copied());
@@ -30,7 +41,19 @@ impl Tracker {
                 "Select a stage, then click items in the shop.",
                 14.,
                 MUTED,
-            ));
+            ))
+            .child(
+                row()
+                    .id("build-record")
+                    .gap(dp(8.))
+                    .child(label("MATCH RECORD"))
+                    .child(
+                        ellipsis(record_line.0, 14., record_line.1)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .flex_1(),
+                    )
+                    .when(self.feed.is_some(), |r| r.tooltip(record_tooltip)),
+            );
         let stages = column()
             .id("plan")
             .flex_1()

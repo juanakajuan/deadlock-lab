@@ -3,7 +3,7 @@ mod store;
 
 use super::*;
 use crate::{
-    builds::{Library, NAME_BYTES, STAGES},
+    builds::{Library, MIN_GAMES, NAME_BYTES, Record, STAGES},
     model::ItemKind,
     shop::Catalog,
 };
@@ -86,7 +86,7 @@ impl Builder {
         self.change(Change::Open(Some(index)), local);
     }
 
-    pub(super) fn menu_entries(&self) -> Option<Vec<menu::Entry>> {
+    pub(super) fn menu_entries(&self, games: &[Game]) -> Option<Vec<menu::Entry>> {
         match self.focus {
             Focus::Heroes => {
                 let mut heroes: Vec<_> = HEROES
@@ -96,6 +96,7 @@ impl Builder {
                         hero: Some(id),
                         title: name.clone(),
                         selected: id == self.library.draft.hero,
+                        detail: None,
                     })
                     .collect();
                 heroes.sort_by(|a, b| a.title.cmp(&b.title));
@@ -107,11 +108,15 @@ impl Builder {
                     .iter()
                     .enumerate()
                     .rev()
-                    .map(|(index, entry)| menu::Entry {
-                        choice: menu::Choice::OpenBuild(index),
-                        hero: Some(entry.hero),
-                        title: format!("{}  ·  {}", hero_name(entry.hero), entry.name).into(),
-                        selected: self.library.selected == Some(index),
+                    .map(|(index, entry)| {
+                        let (summary, color) = record_summary(entry.record(games));
+                        menu::Entry {
+                            choice: menu::Choice::OpenBuild(index),
+                            hero: Some(entry.hero),
+                            title: format!("{}  ·  {}", hero_name(entry.hero), entry.name).into(),
+                            selected: self.library.selected == Some(index),
+                            detail: Some((summary.into(), color)),
+                        }
                     })
                     .collect(),
             ),
@@ -185,6 +190,55 @@ impl Builder {
         cx.write_to_clipboard(ClipboardItem::new_string(draft.code()?));
         Ok(())
     }
+}
+
+pub(super) fn record_summary(record: Record) -> (String, u32) {
+    if record.games == 0 {
+        return ("No matching games".into(), MUTED);
+    }
+    let noun = if record.games == 1 { "game" } else { "games" };
+    let base = format!(
+        "{}W {}L  ·  {} {noun}",
+        record.wins,
+        record.losses(),
+        record.games
+    );
+    match record.win_rate() {
+        Some(rate) => {
+            let color = if rate >= 50. { WIN } else { LOSS };
+            (format!("{base}  ·  {rate:.0}% win rate"), color)
+        }
+        None => (format!("{base}  ·  win rate at {MIN_GAMES} games"), MUTED),
+    }
+}
+
+pub(super) fn record_tip(
+    record: Record,
+    loaded: usize,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let noun = if loaded == 1 { "game" } else { "games" };
+    let mut lines = vec![
+        (
+            "Loaded matches with this hero whose final items include every core item.".into(),
+            TEXT,
+        ),
+        (
+            format!("All modes  ·  {loaded} {noun} loaded").into(),
+            MUTED,
+        ),
+    ];
+    if record.games > 0 && record.win_rate().is_none() {
+        let left = MIN_GAMES - record.games;
+        lines.push((
+            format!(
+                "Win rate shown after {left} more matching {}.",
+                if left == 1 { "game" } else { "games" }
+            )
+            .into(),
+            MUTED,
+        ));
+    }
+    build::tip(lines)
 }
 
 impl Tracker {
