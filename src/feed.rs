@@ -15,7 +15,7 @@ use crate::{
     ingest::IngestLog,
     local::Local,
     log::MatchLog,
-    model::{Award, Game, GameMode, Profile, Rank},
+    model::{Award, Game, Profile, Rank},
     performance::BaselineKey,
 };
 
@@ -436,26 +436,13 @@ impl Feed {
         let mut keys = HashSet::new();
         for game in &self.book.games {
             let mode = game.game_mode();
-            let Some(key) = BaselineKey::scope(mode, None) else {
-                continue;
-            };
-            keys.insert(key);
-            if mode == GameMode::Ranked
-                && let Some(rank) = rank
-            {
-                keys.insert(BaselineKey {
-                    mode,
-                    tier: Some(rank.tier()),
-                });
-            }
+            keys.extend(BaselineKey::scope(mode, None));
+            keys.extend(BaselineKey::scope(mode, rank));
         }
-        let requested: Vec<_> = keys
-            .into_iter()
-            .filter(|key| self.averages.due(*key))
-            .filter(|key| self.baselines_loading.insert(*key))
-            .collect();
-        for key in requested {
-            self.send(move || Event::Baselines(key, api::baselines(key)));
+        for key in keys {
+            if self.averages.due(key) && self.baselines_loading.insert(key) {
+                self.send(move || Event::Baselines(key, api::baselines(key)));
+            }
         }
     }
 
@@ -573,21 +560,18 @@ impl Feed {
                 finished,
                 hints,
             } => {
-                let before = (
-                    self.source,
-                    self.pending(),
-                    self.refreshing,
-                    self.loading.len(),
-                );
+                let status = |feed: &Self| {
+                    (
+                        feed.source,
+                        feed.pending(),
+                        feed.refreshing,
+                        feed.loading.len(),
+                    )
+                };
+                let before = status(self);
                 self.source = source;
                 self.tick(finished, hints);
-                return before
-                    != (
-                        self.source,
-                        self.pending(),
-                        self.refreshing,
-                        self.loading.len(),
-                    );
+                return before != status(self);
             }
             Event::History(result) => {
                 self.refreshing = false;
@@ -699,18 +683,10 @@ impl Feed {
                 };
                 let mut changed = false;
                 for (account, rank) in rows {
-                    match rank {
-                        Some(rank) => {
-                            if self.book.ranks.insert(account, rank) != Some(rank) {
-                                changed = true;
-                            }
-                        }
-                        None => {
-                            if self.book.ranks.remove(&account).is_some() {
-                                changed = true;
-                            }
-                        }
-                    }
+                    changed |= match rank {
+                        Some(rank) => self.book.ranks.insert(account, rank) != Some(rank),
+                        None => self.book.ranks.remove(&account).is_some(),
+                    };
                 }
                 if !changed {
                     return false;
@@ -742,7 +718,7 @@ impl Feed {
 mod tests {
     use super::*;
     use crate::{
-        model::{Player, Team},
+        model::{GameMode, Player},
         performance::HeroBaseline,
     };
     use serde_json::json;
@@ -948,38 +924,15 @@ mod tests {
 
     #[test]
     fn merge_backfills_and_preserves_match_mode_without_losing_roster() {
-        let me = Player {
-            account: 1,
-            hero: 6,
-            team: Team::Amber,
-            kills: 8,
-            deaths: 1,
-            assists: 4,
-            souls: 32000,
-            last_hits: 5,
-            damage: Some(35000),
-            healing: None,
-            level: None,
-            denies: None,
-            damage_taken: None,
-            boss_damage: None,
-            outcome: None,
-            award: None,
-            items: None,
-        };
-        let base = |id, start, match_mode, with_roster: bool| Game {
-            id,
-            start,
-            duration: 1200,
-            winner: Team::Amber,
-            mode: 1,
-            match_mode,
-            me: me.clone(),
-            roster: with_roster.then(|| vec![me.clone()]),
-            timeline: None,
-            details_checked: false,
-            ranked_badge: None,
-            ranked_delta: None,
+        let base = |id, start, match_mode, with_roster: bool| {
+            let mut game = cached_roster();
+            game.id = id;
+            game.start = start;
+            game.duration = 1200;
+            game.match_mode = match_mode;
+            game.me.damage = Some(35000);
+            game.roster = with_roster.then(|| vec![game.me.clone()]);
+            game
         };
 
         let mut book = Library::default();

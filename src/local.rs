@@ -180,7 +180,6 @@ mod tests {
         if ingest {
             writeln!(file, "ShutdownSource2Logging")?;
             file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(3600))?;
-            fs::write(dir.path().join(format!("account_{account}.stats")), [])?;
         }
         let local = Local {
             log: Some(log),

@@ -84,10 +84,9 @@ impl PerformanceMetric {
             (game.duration > 0).then_some(f64::from(value) * 60. / f64::from(game.duration))
         };
         match self {
-            Self::Kda => Some(
-                (f64::from(me.kills) + f64::from(me.assists))
-                    / f64::from(me.deaths.max(1)),
-            ),
+            Self::Kda => {
+                Some((f64::from(me.kills) + f64::from(me.assists)) / f64::from(me.deaths.max(1)))
+            }
             Self::SoulsPerMinute => per_minute(me.souls),
             Self::DamagePerMinute => per_minute(me.damage?),
             Self::ObjectiveDamagePerMinute => per_minute(me.boss_damage?),
@@ -164,18 +163,11 @@ pub fn baseline_for<'a>(
 ) -> Option<(BaselineKey, &'a HeroBaseline)> {
     let mode = game.game_mode();
     let scoped = BaselineKey::scope(mode, rank)?;
-    if scoped.tier.is_some()
-        && let Some(hero) = baselines
-            .get(&scoped)
-            .and_then(|heroes| heroes.get(&game.me.hero))
-    {
-        return Some((scoped, hero));
-    }
-    let key = BaselineKey::mode(mode);
-    baselines
-        .get(&key)
-        .and_then(|heroes| heroes.get(&game.me.hero))
-        .map(|hero| (key, hero))
+    let lookup = |key| Some((key, baselines.get(&key)?.get(&game.me.hero)?));
+    lookup(scoped).or_else(|| {
+        scoped.tier?;
+        lookup(BaselineKey::mode(mode))
+    })
 }
 
 pub fn score_for(
@@ -327,7 +319,7 @@ mod tests {
         );
         baselines.insert(
             BaselineKey::mode(GameMode::Ranked),
-            HashMap::from([(7, hero.clone())]),
+            HashMap::from([(7, hero)]),
         );
         let (key, _, _) = score_for(&baselines, &ranked, Some(phantom)).unwrap();
         assert_eq!(key.tier, Some(9));
@@ -342,15 +334,8 @@ mod tests {
         assert!(BaselineKey::scope(unknown.game_mode(), Some(phantom)).is_none());
         assert!(score_for(&baselines, &unknown, Some(phantom)).is_none());
 
-        let (fallback_key, _) = baseline_for(
-            &HashMap::from([(
-                BaselineKey::mode(GameMode::Ranked),
-                HashMap::from([(7, hero)]),
-            )]),
-            &ranked,
-            Some(phantom),
-        )
-        .unwrap();
+        baselines.remove(&key);
+        let (fallback_key, _) = baseline_for(&baselines, &ranked, Some(phantom)).unwrap();
         assert_eq!(fallback_key.tier, None);
         assert_eq!(
             BaselineKey::mode(GameMode::Ranked).label(),

@@ -110,26 +110,21 @@ fn completed(line: &[u8], active: &mut Option<u64>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, io::Write, path::PathBuf};
-
-    fn fixture(case: &str) -> io::Result<(File, PathBuf)> {
-        let path = std::env::temp_dir().join(format!("match-log-{}-{case}", std::process::id()));
-        Ok((File::create_new(&path)?, path))
-    }
+    use std::{fs, io::Write};
 
     #[test]
     fn postgame_precedes_destruction() -> io::Result<()> {
-        let (mut file, path) = fixture("append")?;
+        let mut file = tempfile::NamedTempFile::new()?;
         let mut log = MatchLog::default();
         file.write_all(b"\xff 12/31 00:01:02 Lobby 6 for Match 90 destroyed\r\n")?;
         writeln!(file, "Lobby 8 for Match 14 destroyed")?;
         file.write_all(b"Lobby 4 for Match 31 created\r\nOnGameStateChanged: PostGa")?;
-        assert_eq!(log.poll(&path)?, [90, 14]);
+        assert_eq!(log.poll(file.path())?, [90, 14]);
         file.write_all(b"me (8)\r\n")?;
-        assert_eq!(log.poll(&path)?, [31]);
+        assert_eq!(log.poll(file.path())?, [31]);
         writeln!(file, "Lobby 4 for Match 31 destroyed")?;
-        assert!(log.poll(&path)?.is_empty());
-        fs::remove_file(path)
+        assert!(log.poll(file.path())?.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -149,10 +144,10 @@ mod tests {
 
     #[test]
     fn rewrites_reset_active_but_not_seen() -> io::Result<()> {
-        let (mut file, path) = fixture("rewrite")?;
+        let mut file = tempfile::NamedTempFile::new()?;
         let mut log = MatchLog::default();
         writeln!(file, "Lobby 1 for Match 33 created")?;
-        drop(file);
+        let path = file.path().to_owned();
         assert!(log.poll(&path)?.is_empty());
         fs::write(
             &path,
@@ -164,7 +159,7 @@ mod tests {
             "Lobby 2 for Match 72 destroyed\nLobby 5 for Match 47 destroyed\n",
         )?;
         assert_eq!(log.poll(&path)?, [47]);
-        fs::remove_file(&path)?;
+        file.close()?;
         assert!(log.poll(&path)?.is_empty());
         Ok(())
     }

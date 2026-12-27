@@ -185,7 +185,7 @@ impl Saved {
     pub(super) fn position(&self) -> Position {
         Position {
             selected: self.entries.get(self.selected).map(|entry| entry.game.id),
-            offset: self.scroll.0.borrow().base_handle.offset(),
+            offset: self.scroll_handle().offset(),
         }
     }
 
@@ -194,11 +194,7 @@ impl Saved {
             && let Some(index) = self.entries.iter().position(|entry| entry.game.id == id)
         {
             self.selected = index;
-            self.scroll
-                .0
-                .borrow()
-                .base_handle
-                .set_offset(position.offset);
+            self.scroll_handle().set_offset(position.offset);
         }
     }
 
@@ -710,36 +706,33 @@ mod tests {
         });
     }
 
-    #[test]
-    fn a_late_timeline_updates_the_saved_scoreboard_without_losing_notes() {
+    fn check_completion(before: Game, after: Game) {
         with_local(|local| {
             let mut saved = Saved::load(local, 7);
-            let mut full = game(7, 1);
-            assert!(saved.save(local, full.clone(), "Review".into()));
-            full.timeline = Some(vec![]);
-            saved.complete(local, &[full.clone()]);
+            assert!(saved.save(local, before, "Review".into()));
+            saved.complete(local, std::slice::from_ref(&after));
             let reloaded = Saved::load(local, 7);
-            let entry = reloaded.find(1).unwrap();
-            assert_eq!(entry.game, full);
+            let entry = reloaded.find(after.id).unwrap();
+            assert_eq!(entry.game, after);
             assert_eq!(entry.note, "Review");
         });
     }
 
     #[test]
+    fn a_late_timeline_updates_the_saved_scoreboard_without_losing_notes() {
+        let mut full = game(7, 1);
+        full.timeline = Some(vec![]);
+        check_completion(game(7, 1), full);
+    }
+
+    #[test]
     fn a_saved_scoreboard_with_a_timeline_receives_item_data() {
-        with_local(|local| {
-            let mut saved = Saved::load(local, 7);
-            let mut full = game(7, 1);
-            full.timeline = Some(vec![]);
-            assert!(saved.save(local, full.clone(), "Review".into()));
-            full.me.items = Some(vec![968099481]);
-            full.roster = Some(vec![full.me.clone()]);
-            saved.complete(local, &[full.clone()]);
-            let reloaded = Saved::load(local, 7);
-            let entry = reloaded.find(1).unwrap();
-            assert_eq!(entry.game, full);
-            assert_eq!(entry.note, "Review");
-        });
+        let mut before = game(7, 1);
+        before.timeline = Some(vec![]);
+        let mut full = before.clone();
+        full.me.items = Some(vec![968099481]);
+        full.roster = Some(vec![full.me.clone()]);
+        check_completion(before, full);
     }
 
     #[test]

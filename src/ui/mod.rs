@@ -84,11 +84,7 @@ const RADIUS_MD: f32 = 8.;
 const RADIUS_LG: f32 = 12.;
 
 static HEROES: LazyLock<HashMap<u32, SharedString>> = LazyLock::new(|| {
-    let raw: HashMap<u32, String> =
-        serde_json::from_str(include_str!("../../assets/heroes.json")).expect("bundled hero names");
-    raw.into_iter()
-        .map(|(id, name)| (id, name.into()))
-        .collect()
+    serde_json::from_str(include_str!("../../assets/heroes.json")).expect("bundled hero names")
 });
 
 static HERO_PORTRAITS: LazyLock<HashMap<u32, (SharedString, SharedString)>> = LazyLock::new(|| {
@@ -112,10 +108,10 @@ static ITEM_ASSETS: LazyLock<HashMap<u32, SharedString>> = LazyLock::new(|| {
         .collect()
 });
 
-static RANK_ASSETS: LazyLock<HashMap<u32, SharedString>> = LazyLock::new(|| {
-    (1..=11u32)
-        .flat_map(|tier| (1..=6u32).map(move |sub| tier * 10 + sub))
-        .map(|badge| (badge, SharedString::from(format!("ranks/{badge}.webp"))))
+static RANK_ASSETS: LazyLock<HashMap<u8, SharedString>> = LazyLock::new(|| {
+    (0..=u32::from(u8::MAX))
+        .filter_map(Rank::from_badge)
+        .map(|rank| (rank.badge(), rank.asset_path().into()))
         .collect()
 });
 
@@ -127,10 +123,7 @@ fn hero_name(id: u32) -> SharedString {
 }
 
 fn item_asset(id: u32) -> SharedString {
-    ITEM_ASSETS
-        .get(&id)
-        .cloned()
-        .unwrap_or_else(|| format!("items/{id}.webp").into())
+    ITEM_ASSETS[&id].clone()
 }
 
 fn artwork(path: impl Into<SharedString>) -> Img {
@@ -146,11 +139,7 @@ fn portrait(id: u32, small: bool) -> Img {
 }
 
 fn rank_icon(rank: Rank, size: f32) -> Img {
-    let path = RANK_ASSETS
-        .get(&u32::from(rank.badge()))
-        .cloned()
-        .unwrap_or_else(|| rank.asset_path().into());
-    artwork(path)
+    artwork(RANK_ASSETS[&rank.badge()].clone())
         .size(dp(size))
         .object_fit(ObjectFit::Contain)
         .flex_none()
@@ -330,7 +319,6 @@ fn label(s: impl Into<SharedString>) -> Div {
     text(s, 12., MUTED).font_weight(FontWeight::SEMIBOLD)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum BadgeTone {
     Identity,
     Mvp,
@@ -371,7 +359,6 @@ fn icon(name: &'static str, size: f32, color: u32) -> Svg {
         .flex_none()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Arrow {
     Down,
     Left,
@@ -384,7 +371,6 @@ fn arrow(direction: Arrow, size: f32, color: u32) -> Svg {
     icon("arrow.svg", size, color).with_transformation(Transformation::rotate(percentage(turns)))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonKind {
     Primary,
     Secondary,
@@ -426,10 +412,7 @@ fn duration(seconds: u32) -> String {
 }
 
 fn mode_label(mode: GameMode) -> SharedString {
-    match mode.label() {
-        std::borrow::Cow::Borrowed(name) => name.into(),
-        std::borrow::Cow::Owned(name) => name.into(),
-    }
+    mode.label().into()
 }
 
 impl Game {
@@ -521,12 +504,6 @@ impl PaneView {
             cache: PaneCache::default(),
         }
     }
-
-    fn invalidate(&mut self) {
-        self.cache.history = None;
-        self.cache.shop = None;
-        self.cache.analytics = None;
-    }
 }
 
 impl Render for PaneView {
@@ -584,7 +561,7 @@ impl PaneViews {
             let tracker = cx.entity();
             cx.new(|cx| {
                 cx.observe(&tracker, |view: &mut PaneView, _, cx| {
-                    view.invalidate();
+                    view.cache = PaneCache::default();
                     cx.notify();
                 })
                 .detach();
@@ -718,10 +695,6 @@ impl Tracker {
             tracker.account = Some(AccountEntry::default());
         }
         tracker
-    }
-
-    fn pane_entity_id(&self, pane: Pane) -> EntityId {
-        self.panes.entity_id(pane)
     }
 
     fn connect(&mut self, id: u32, cx: &mut Context<Self>) {
@@ -884,8 +857,7 @@ impl Tracker {
         window.focus(&self.focus);
         if self.settings_open {
             if key.key == "escape" || key.key == "enter" {
-                self.settings_open = false;
-                cx.notify();
+                self.close_settings(cx);
             }
             return;
         }
@@ -1163,11 +1135,9 @@ impl Tracker {
                 }
             }
         };
+        let field = row().flex_1().min_w_0();
         let input_content = if entry.input.is_empty() {
-            row()
-                .flex_1()
-                .min_w_0()
-                .items_center()
+            field
                 .child(
                     div()
                         .w(dp(1.))
@@ -1178,11 +1148,7 @@ impl Tracker {
                 )
                 .child(ellipsis("Friend code or SteamID64", 15., MUTED))
         } else {
-            row()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .child(ellipsis(entry.input.clone(), 16., TEXT))
+            field.child(ellipsis(entry.input.clone(), 16., TEXT))
         };
         scrim()
             .when(self.feed.is_some(), |r| {

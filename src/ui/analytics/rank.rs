@@ -9,12 +9,12 @@ const PLOT_BOTTOM: f32 = 0.88;
 const PLOT_LEFT: f32 = 0.03;
 const PLOT_RIGHT: f32 = 0.97;
 
-#[derive(Clone)]
 struct RankPoint {
     id: u64,
     start: i64,
     hero: u32,
-    outcome: Outcome,
+    outcome: &'static str,
+    tint: u32,
     badge: Option<Rank>,
     delta: i32,
     points: i32,
@@ -25,7 +25,6 @@ struct RankPoint {
 
 struct RankRecord {
     badge: Rank,
-    name: &'static str,
     games: usize,
     wins: usize,
     losses: usize,
@@ -55,13 +54,11 @@ struct RankHistory {
 
 fn window_delta(points: &[RankPoint], now: i64, days: i64) -> Option<i32> {
     let cutoff = now - days * DAY;
-    let mut any = false;
-    let mut sum = 0;
-    for point in points.iter().filter(|point| point.start >= cutoff) {
-        any = true;
-        sum += point.delta;
-    }
-    any.then_some(sum)
+    points
+        .iter()
+        .filter(|p| p.start >= cutoff)
+        .map(|p| p.delta)
+        .reduce(|sum, d| sum + d)
 }
 
 impl RankHistory {
@@ -73,12 +70,10 @@ impl RankHistory {
         ranked.sort_by_key(|game| (game.start, game.id));
         let ranked_games = ranked.len();
         let mut points = Vec::new();
-        let mut missing = 0;
         let mut cumulative = 0;
         let mut previous_badge = None;
         for game in &ranked {
             let Some(delta) = game.ranked_delta else {
-                missing += 1;
                 continue;
             };
             cumulative += delta;
@@ -91,7 +86,8 @@ impl RankHistory {
                 id: game.id,
                 start: game.start,
                 hero: game.me.hero,
-                outcome: game.result(),
+                outcome: game.outcome(),
+                tint: game.tint(),
                 badge,
                 delta,
                 points: cumulative,
@@ -144,9 +140,8 @@ impl RankHistory {
             }
             let win = outcome == Outcome::Win;
             if let Some(badge) = game.ranked_badge {
-                let record = tiers.entry(badge.tier()).or_insert_with(|| RankRecord {
+                let record = tiers.entry(badge.tier()).or_insert(RankRecord {
                     badge,
-                    name: badge.tier_name(),
                     games: 0,
                     wins: 0,
                     losses: 0,
@@ -160,13 +155,13 @@ impl RankHistory {
                     record.points = Some(record.points.unwrap_or(0) + delta);
                 }
             }
-            let hero = heroes.entry(game.me.hero).or_insert_with(|| HeroRank {
+            let hero = heroes.entry(game.me.hero).or_insert(HeroRank {
                 hero: game.me.hero,
                 games: 0,
                 wins: 0,
                 losses: 0,
                 points: None,
-                peak: game.ranked_badge,
+                peak: None,
             });
             hero.games += 1;
             hero.wins += usize::from(win);
@@ -174,9 +169,7 @@ impl RankHistory {
             if let Some(delta) = game.ranked_delta {
                 hero.points = Some(hero.points.unwrap_or(0) + delta);
             }
-            if let Some(badge) = game.ranked_badge {
-                hero.peak = Some(hero.peak.map_or(badge, |peak| peak.max(badge)));
-            }
+            hero.peak = hero.peak.max(game.ranked_badge);
         }
         let mut records: Vec<RankRecord> = tiers.into_values().collect();
         records.sort_by_key(|record| Reverse(record.badge.tier()));
@@ -184,9 +177,9 @@ impl RankHistory {
         heroes.sort_by_key(|hero| (Reverse(hero.games), Reverse(hero.wins), hero.hero));
 
         Self {
+            missing: ranked_games - points.len(),
             points,
             ranked_games,
-            missing,
             current,
             peak,
             week,
@@ -243,7 +236,6 @@ fn rank_value(rank: Option<Rank>, compact: bool) -> Div {
 fn summary_card(name: &'static str, value: Div, hint: Option<&'static str>, compact: bool) -> Div {
     panel()
         .flex_1()
-        .min_w_0()
         .p(dp(if compact { 11. } else { 15. }))
         .gap(dp(5.))
         .child(label(name))
@@ -282,30 +274,8 @@ fn summary_cards(history: &RankHistory, compact: bool) -> Div {
         ))
 }
 
-fn outcome_color(outcome: Outcome) -> u32 {
-    match outcome {
-        Outcome::Win => WIN,
-        Outcome::Loss => LOSS,
-        _ => MUTED,
-    }
-}
-
-fn outcome_label(outcome: Outcome) -> &'static str {
-    match outcome {
-        Outcome::Win => "Victory",
-        Outcome::Loss => "Defeat",
-        Outcome::Penalized => "Penalized",
-        Outcome::PartyPenalty => "Party penalty",
-        Outcome::NotScored => "Not scored",
-    }
-}
-
 fn point_tip(point: &RankPoint) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let heading = format!(
-        "{}  ·  {}",
-        outcome_label(point.outcome),
-        date_label(point.start)
-    );
+    let heading = format!("{}  ·  {}", point.outcome, date_label(point.start));
     let lines = vec![
         (heading.into(), TEXT),
         (
@@ -400,11 +370,10 @@ fn chart(history: &RankHistory, compact: bool) -> Div {
             .mt(dp(-marker_size / 2.))
             .size(dp(marker_size))
             .rounded_full()
-            .bg(rgb(outcome_color(point.outcome)))
+            .bg(rgb(point.tint))
             .border_1()
             .border_color(rgb(PANEL))
             .tooltip(point_tip(point))
-            .into_any_element()
     });
     let badges = history
         .points
@@ -421,8 +390,7 @@ fn chart(history: &RankHistory, compact: bool) -> Div {
                     .ml(dp(-badge_size / 2.))
                     .mt(dp(-badge_size - 2.))
                     .child(rank_icon(badge, badge_size))
-                    .tooltip(point_tip(point))
-                    .into_any_element(),
+                    .tooltip(point_tip(point)),
             )
         });
     let plot = div()
@@ -462,18 +430,12 @@ fn chart(history: &RankHistory, compact: bool) -> Div {
         .child(
             row()
                 .gap(dp(14.))
-                .child(
+                .children([("Win", WIN), ("Loss", LOSS)].map(|(name, color)| {
                     row()
                         .gap(dp(5.))
-                        .child(div().size(dp(7.)).rounded_full().bg(rgb(WIN)))
-                        .child(label("Win")),
-                )
-                .child(
-                    row()
-                        .gap(dp(5.))
-                        .child(div().size(dp(7.)).rounded_full().bg(rgb(LOSS)))
-                        .child(label("Loss")),
-                )
+                        .child(div().size(dp(7.)).rounded_full().bg(rgb(color)))
+                        .child(label(name))
+                }))
                 .when(
                     history.points.iter().any(|point| point.badge_changed),
                     |row| row.child(label("Rank change shown above its match")),
@@ -500,25 +462,24 @@ fn table_line(cells: [Div; 5], widths: [f32; 5], compact: bool) -> Div {
         )
 }
 
+fn win_rate_cell(wins: usize, games: usize, size: f32) -> Div {
+    let color = if wins * 2 >= games { WIN } else { LOSS };
+    text(
+        format!("{:.0}%", 100. * wins as f32 / games as f32),
+        size,
+        color,
+    )
+    .font_weight(FontWeight::SEMIBOLD)
+}
 fn record_row(record: &RankRecord, compact: bool) -> Div {
     let size = if compact { 13. } else { 14. };
-    let win_rate = if record.games == 0 {
-        "—".into()
-    } else {
-        format!("{:.0}%", 100. * record.wins as f32 / record.games as f32)
-    };
-    let win_color = if record.wins * 2 >= record.games {
-        WIN
-    } else {
-        LOSS
-    };
     let cells = [
         row()
             .gap(dp(7.))
             .min_w_0()
             .child(rank_icon(record.badge, if compact { 26. } else { 30. }))
             .child(
-                ellipsis(record.name, size, TEXT)
+                ellipsis(record.badge.tier_name(), size, TEXT)
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_1(),
             ),
@@ -528,7 +489,7 @@ fn record_row(record: &RankRecord, compact: bool) -> Div {
             size,
             TEXT_STAT,
         ),
-        text(win_rate, size, win_color).font_weight(FontWeight::SEMIBOLD),
+        win_rate_cell(record.wins, record.games, size),
         delta_text(record.points, size),
     ];
     table_line(cells, [0.34, 0.12, 0.18, 0.16, 0.20], compact)
@@ -539,16 +500,6 @@ fn record_row(record: &RankRecord, compact: bool) -> Div {
 
 fn hero_row(hero: &HeroRank, compact: bool) -> Div {
     let size = if compact { 13. } else { 14. };
-    let win_rate = if hero.games == 0 {
-        "—".into()
-    } else {
-        format!("{:.0}%", 100. * hero.wins as f32 / hero.games as f32)
-    };
-    let win_color = if hero.wins * 2 >= hero.games {
-        WIN
-    } else {
-        LOSS
-    };
     let peak = match hero.peak {
         Some(rank) => row()
             .gap(dp(5.))
@@ -572,7 +523,7 @@ fn hero_row(hero: &HeroRank, compact: bool) -> Div {
             ),
         text(hero.games.to_string(), size, TEXT_STAT),
         text(format!("{}W {}L", hero.wins, hero.losses), size, TEXT_STAT),
-        text(win_rate, size, win_color).font_weight(FontWeight::SEMIBOLD),
+        win_rate_cell(hero.wins, hero.games, size),
         delta_text(hero.points, size),
     ];
     let peak_cell = row().min_w_0().child(peak);
@@ -604,7 +555,7 @@ fn hero_row(hero: &HeroRank, compact: bool) -> Div {
         .border_color(rgb(BORDER_SUBTLE))
 }
 
-pub(super) fn rank_view(games: &[Game], current_rank: Option<Rank>, compact: bool) -> Div {
+pub(in crate::ui) fn rank_view(games: &[Game], current_rank: Option<Rank>, compact: bool) -> Div {
     let now = Local::now().timestamp();
     let history = RankHistory::build(games, current_rank, now);
     let noun = if history.ranked_games == 1 {

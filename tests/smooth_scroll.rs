@@ -1,3 +1,5 @@
+mod common;
+
 use std::{fs, path::Path};
 
 const SMOOTH_PANE_FILES: &[&str] = &[
@@ -9,21 +11,6 @@ const SMOOTH_PANE_FILES: &[&str] = &[
 ];
 
 const REVIEWED_POPUP_FILES: &[&str] = &["src/ui/menu.rs"];
-
-fn scan_scroll_containers(dir: &Path, violations: &mut Vec<String>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            scan_scroll_containers(&path, violations);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            let source = fs::read_to_string(&path).unwrap();
-            for line in unregistered_scroll_lines(&path, &source) {
-                violations.push(format!("{}:{line}", path.display()));
-            }
-        }
-    }
-}
 
 fn unregistered_scroll_lines(path: &Path, source: &str) -> Vec<usize> {
     let display = path.to_string_lossy();
@@ -83,7 +70,11 @@ fn check_shop_virtualization(store_source: &str) -> bool {
 #[test]
 fn every_scrollable_container_is_registered_for_smooth_scrolling() {
     let mut violations = Vec::new();
-    scan_scroll_containers(Path::new("src/ui"), &mut violations);
+    common::scan(
+        Path::new("src/ui"),
+        unregistered_scroll_lines,
+        &mut violations,
+    );
     violations.sort();
     assert!(
         violations.is_empty(),

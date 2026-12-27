@@ -239,14 +239,13 @@ mod tests {
     fn win_rate_requires_minimum_games() {
         let mut build = Build::default();
         build.add(0, 100);
-        let games: Vec<_> = (1..MIN_GAMES as u64)
+        let mut games: Vec<_> = (1..MIN_GAMES as u64)
             .map(|id| game(id, build.hero, true, Some(vec![100])))
             .collect();
         let record = build.record(&games);
         assert_eq!(record.games, MIN_GAMES - 1);
         assert_eq!(record.win_rate(), None);
 
-        let mut games = games;
         games.push(game(99, build.hero, false, Some(vec![100])));
         let record = build.record(&games);
         assert_eq!(record.games, MIN_GAMES);

@@ -218,18 +218,23 @@ fn metric(
         .child(text(value, if compact { 18. } else { 22. }, TEXT).font_weight(FontWeight::SEMIBOLD))
 }
 
+impl Feed {
+    pub(super) fn score_label(&self, game: &Game, rank: Option<Rank>) -> String {
+        performance::score_for(self.averages.baselines(), game, rank)
+            .map_or_else(|| "—".into(), |(_, _, score)| format!("{:.0}", score.score))
+    }
+}
+
+fn detail_padding(width: Pixels) -> Rems {
+    dp(if width < px(COMPACT_WIDTH) { 16. } else { 24. })
+}
+
 impl Tracker {
     fn banner(&self, feed: &Feed, game: &Game, compact: bool, cx: &mut Context<Self>) -> Div {
         let id = game.id;
         let copied = self.copied.is_some();
         let copy_color = if copied { WIN } else { GOLD };
-        let score = performance::score_for(
-            feed.averages.baselines(),
-            game,
-            feed.book.ranks.get(&feed.account).copied(),
-        )
-        .map(|(_, _, score)| format!("{:.0}", score.score))
-        .unwrap_or_else(|| "—".into());
+        let score = feed.score_label(game, feed.book.ranks.get(&feed.account).copied());
         let when = DateTime::from_timestamp(game.start, 0)
             .map(|ts| {
                 ts.with_timezone(&Local)
@@ -730,11 +735,7 @@ impl Tracker {
                 row()
                     .h(dp(48.))
                     .flex_none()
-                    .px(dp(if viewport.width < px(COMPACT_WIDTH) {
-                        16.
-                    } else {
-                        24.
-                    }))
+                    .px(detail_padding(viewport.width))
                     .child(controls),
             )
             .child(self.detail_content(feed, game, viewport, analytics, cx))
@@ -756,7 +757,7 @@ impl Tracker {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .px(dp(if compact { 16. } else { 24. }))
+            .px(detail_padding(viewport.width))
             .pb(dp(22.));
         if self.detail == Detail::Heroes {
             return pane.child(analytics::dashboard(
@@ -773,6 +774,14 @@ impl Tracker {
                 compact,
             ));
         }
+        let retry = |id, caption: &'static str, cx: &Context<Self>| {
+            button(id, ButtonKind::Secondary)
+                .child(text(caption, 14., TEXT).font_weight(FontWeight::SEMIBOLD))
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.feed.as_mut().unwrap().refresh();
+                    cx.notify();
+                }))
+        };
         let Some(game) = game else {
             let offline = !feed.refreshing && feed.offline;
             let (title, hint) = if feed.refreshing {
@@ -800,16 +809,7 @@ impl Tracker {
                 .child(artwork("eye.png").size(dp(55.)).opacity(0.65))
                 .child(heading(title, 22.).text_color(rgb(if offline { LOSS } else { TEXT })))
                 .child(body(hint, 14., MUTED).max_w(dp(420.)).text_center())
-                .when(offline, |c| {
-                    c.child(
-                        button("retry-history", ButtonKind::Secondary)
-                            .child(text("Refresh", 14., TEXT).font_weight(FontWeight::SEMIBOLD))
-                            .on_click(cx.listener(|v, _, _, cx| {
-                                v.feed.as_mut().unwrap().refresh();
-                                cx.notify();
-                            })),
-                    )
-                });
+                .when(offline, |c| c.child(retry("retry-history", "Refresh", cx)));
         };
         let pane = pane.child(self.banner(feed, game, compact, cx));
         match self.detail {
@@ -871,16 +871,7 @@ impl Tracker {
                     .when_some(hint, |c, hint| {
                         c.child(body(hint, 14., MUTED).max_w(dp(420.)).text_center())
                     })
-                    .when(offline, |c| {
-                        c.child(
-                            button("retry-scoreboard", ButtonKind::Secondary)
-                                .child(text("Retry", 14., TEXT).font_weight(FontWeight::SEMIBOLD))
-                                .on_click(cx.listener(|v, _, _, cx| {
-                                    v.feed.as_mut().unwrap().refresh();
-                                    cx.notify();
-                                })),
-                        )
-                    }),
+                    .when(offline, |c| c.child(retry("retry-scoreboard", "Retry", cx))),
             );
         }
         let kills = |team| {

@@ -129,11 +129,7 @@ impl Builder {
     }
 
     pub(super) fn reset_shop_scroll(&self) {
-        self.shop_scroll
-            .0
-            .borrow()
-            .base_handle
-            .set_offset(Point::default());
+        self.shop_scroll_handle().set_offset(Point::default());
     }
 
     pub(super) fn plan_width(viewport: Size<Pixels>) -> f32 {
@@ -290,13 +286,9 @@ impl Tracker {
         let modified = key.modifiers.control || key.modifiers.platform;
         match key.key.as_str() {
             "escape" => {
-                let clear = b.focus == Focus::Search;
-                if clear {
+                if std::mem::replace(&mut b.focus, Focus::None) == Focus::Search {
                     b.query.clear();
                     b.reset_shop_scroll();
-                }
-                b.focus = Focus::None;
-                if clear {
                     self.clear_glide(scroll::Pane::Shop, cx);
                 }
                 return;

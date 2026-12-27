@@ -16,9 +16,7 @@ impl Tracker {
             ("Track an account to see saved-build records.".into(), MUTED)
         };
         let record_tooltip = record_tip(record, loaded.len());
-        let cost = b
-            .catalog
-            .core_cost(draft.stages[..STAGES.len() - 1].iter().flatten().copied());
+        let cost = b.catalog.core_cost(draft.core_items());
         let heading = column()
             .p(dp(14.))
             .gap(dp(6.))

@@ -54,6 +54,11 @@ impl Scale {
 }
 
 impl Tracker {
+    pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_open = false;
+        cx.notify();
+    }
+
     pub(super) fn settings_button(&self, cx: &Context<Self>) -> impl IntoElement {
         button("settings", ButtonKind::Secondary)
             .h(dp(32.))
@@ -81,10 +86,7 @@ impl Tracker {
         scrim()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|v, _, _, cx| {
-                    v.settings_open = false;
-                    cx.notify();
-                }),
+                cx.listener(|v, _, _, cx| v.close_settings(cx)),
             )
             .child(
                 self.dialog(440.)
@@ -119,10 +121,7 @@ impl Tracker {
                         row().justify_end().child(
                             button("done", ButtonKind::Primary)
                                 .child(text("Done", 14., GOLD))
-                                .on_click(cx.listener(|v, _, _, cx| {
-                                    v.settings_open = false;
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(|v, _, _, cx| v.close_settings(cx))),
                         ),
                     ),
             )

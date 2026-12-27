@@ -3,7 +3,6 @@ use crate::{
     model::{ItemKind, upgrade},
     shop::{Catalog, Effect},
 };
-use std::rc::Rc;
 
 pub(super) const GAP: f32 = 10.;
 

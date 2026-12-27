@@ -102,19 +102,16 @@ def rank_icon(entry):
 
 
 def download_ranks():
-    ranks = json.loads(fetch(API + "ranks"))
+    ranks = [r for r in json.loads(fetch(API + "ranks")) if r.get("tier", 0) > 0]
     metadata = {
         str(r["tier"]): {"name": r["name"], "color": r["color"]}
         for r in ranks
-        if r.get("tier", 0) > 0
     }
     (ROOT / "ranks.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")
     (ROOT / "ranks").mkdir()
     tasks = []
     for r in ranks:
-        tier = r.get("tier", 0)
-        if tier <= 0:
-            continue
+        tier = r["tier"]
         images = r.get("images", {})
         for subrank in range(1, 7):
             url = images.get(f"small_subrank{subrank}_webp") or images.get(f"subrank{subrank}_webp")
