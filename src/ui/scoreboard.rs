@@ -224,7 +224,7 @@ impl Tracker {
         let copied = self.copied.is_some();
         let copy_color = if copied { WIN } else { GOLD };
         let score = performance::score_for(
-            &feed.book.baselines,
+            feed.averages.baselines(),
             game,
             feed.book.ranks.get(&feed.account).copied(),
         )
@@ -817,7 +817,7 @@ impl Tracker {
                 return pane.child(
                     analytics::comparison(
                         &feed.book.games,
-                        &feed.book.baselines,
+                        feed.averages.baselines(),
                         feed.book.ranks.get(&feed.account).copied(),
                         game,
                         compact,

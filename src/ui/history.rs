@@ -469,8 +469,9 @@ impl Tracker {
                     range
                         .map(|i| {
                             let game = &feed.book.games[indices[i]];
-                            let score = performance::score_for(&feed.book.baselines, game, rank)
-                                .map(|(_, _, score)| score.score);
+                            let score =
+                                performance::score_for(feed.averages.baselines(), game, rank)
+                                    .map(|(_, _, score)| score.score);
                             Self::history_row(game, feed.selected, compact, now, score, cx)
                         })
                         .collect()

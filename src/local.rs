@@ -98,6 +98,15 @@ impl Local {
         }
     }
 
+    #[cfg(test)]
+    pub fn in_dir(data: PathBuf) -> Self {
+        Self {
+            log: None,
+            detected: None,
+            data,
+        }
+    }
+
     pub fn ingest_path(&self, account: u32) -> Option<PathBuf> {
         (self.detected == Some(account)).then(|| {
             self.data
@@ -152,7 +161,10 @@ mod tests {
     }
 
     fn check_direct_lookup(ingest: bool) -> anyhow::Result<()> {
-        use crate::feed::{Event, Feed};
+        use crate::{
+            averages::Averages,
+            feed::{Event, Feed},
+        };
         use std::{
             io::Write,
             time::{Duration, Instant},
@@ -175,7 +187,7 @@ mod tests {
             detected: Some(account),
             data: dir.path().join("deadlock-lab"),
         };
-        let (mut feed, events) = Feed::connect(account, &local);
+        let (mut feed, events) = Feed::connect(account, &local, Averages::default());
 
         let start = Instant::now();
         let mut appended = false;
