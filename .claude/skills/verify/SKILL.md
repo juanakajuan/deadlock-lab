@@ -13,9 +13,9 @@ From the repository root, run:
 .claude/skills/verify/drive validation
 ```
 
-The helper builds with `cargo build --locked`, starts the debug binary and exits after the journey. Use stable Rust. On a fresh clone, follow [Run](../../../README.md#run) first to fetch the fonts and artwork with Python and Pillow. This contacts the asset provider. No Steam installation, login, key, migrations or seed files are needed for validation.
+In a linked worktree, run `scripts/worktree.sh` first. The helper builds in the checkout’s own target directory with `cargo build --locked --target-dir target`, starts the debug binary and exits after the journey. Use stable Rust. On a fresh clone, follow [Run](../../../README.md#run) first to fetch the fonts and artwork with Python and Pillow. This contacts the asset provider. No Steam installation, login, key, migrations or seed files are needed for validation.
 
-Linux tools: Bash, Xvfb with -displayfd, xdotool, ImageMagick import, Tesseract with English data and Mesa Lavapipe. On Arch the packages are xorg-server-xvfb, xdotool, imagemagick, tesseract, tesseract-data-eng and vulkan-swrast. Set `VK_DRIVER_FILES` to the absolute Lavapipe JSON path if not at /usr/share/vulkan/icd.d/lvp_icd.json. Hardware Vulkan can fail on Xvfb without DRI3.
+Linux tools: Bash, Xvfb with -displayfd, xdotool, ImageMagick 7 (import and magick), Tesseract with English data and Mesa Lavapipe. On Arch the packages are xorg-server-xvfb, xdotool, imagemagick, tesseract, tesseract-data-eng and vulkan-swrast. Set `VK_DRIVER_FILES` to the absolute Lavapipe JSON path if not at /usr/share/vulkan/icd.d/lvp_icd.json. Hardware Vulkan can fail on Xvfb without DRI3.
 
 This checkout also supports a local tool cache in ignored `.audit/x`: extracted Arch package trees for Xvfb, xdotool and vulkan-swrast under usr/ plus eng.traineddata at the cache root. Use only trusted tools. The cache overrides system paths if its usr/bin exists.
 
@@ -32,11 +32,15 @@ snap diagnostic
 BASH
 ```
 
-On failure check app.log, x.log, ocr.log and ready.png before changing selectors. Never redirect input to the user's display.
+When a command is missing, inspect PATH and the local tool cache before retrying. On failure check app.log, x.log, ocr.log and ready.png before changing selectors. Never redirect input to the user's display.
+
+Read clipboard contents only inside the private journey. Never inspect the desktop clipboard. Check for xclip on the private PATH before the action. If unavailable, report clipboard verification blocked even when the UI shows copy feedback.
 
 ## Drive
 
 Read the [feature map](features/README.md). Use the validation command above or supply trusted Bash through the quoted stdin block. This executes shell code, not a sandbox. Prefer xdotool keys or `word Track 2` (second exact OCR word, the submit button). GPUI draws its own controls. If OCR misses a label, inspect the current full-size PNG and use `click X Y` at its window-relative center. Record the label and coordinates. Never guess or reuse desktop coordinates.
+
+After a failed journey the private display is gone. Inspect the saved frame and OCR output, then replay to the same state in a fresh journey. Recheck the current frame before clicking. For a missed zero, verify the single digit in typed.png before using Return. For a missed button, clicking the visible button is required even if Return already passed. The driver retries zero recognition at higher resolution and retries ambiguous OCR of Track account, Add note and Back on the same frame.
 
 ## Evidence
 
