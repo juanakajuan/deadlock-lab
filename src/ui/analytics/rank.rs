@@ -16,49 +16,97 @@ struct RankPoint {
     outcome: &'static str,
     tint: u32,
     badge: Option<Rank>,
-    delta: i32,
-    points: i32,
+    delta: i64,
+    points: i64,
     x: f32,
     y: f32,
     badge_changed: bool,
 }
 
-struct RankRecord {
-    badge: Rank,
+#[derive(Default)]
+struct Tally {
     games: usize,
     wins: usize,
-    losses: usize,
-    points: Option<i32>,
+    points: Option<i64>,
+}
+
+impl Tally {
+    fn add(&mut self, win: bool, delta: Option<i32>) {
+        self.games += 1;
+        self.wins += usize::from(win);
+        if let Some(delta) = delta {
+            *self.points.get_or_insert(0) += i64::from(delta);
+        }
+    }
+
+    fn record(&self) -> String {
+        format!("{}W {}L", self.wins, self.games - self.wins)
+    }
+}
+
+struct RankRecord {
+    badge: Rank,
+    tally: Tally,
 }
 
 struct HeroRank {
     hero: u32,
-    games: usize,
-    wins: usize,
-    losses: usize,
-    points: Option<i32>,
+    tally: Tally,
     peak: Option<Rank>,
 }
 
 struct RankHistory {
     points: Vec<RankPoint>,
+    bounds: Option<(i64, i64)>,
     ranked_games: usize,
     missing: usize,
     current: Option<Rank>,
     peak: Option<Rank>,
-    week: Option<i32>,
-    month: Option<i32>,
+    week: Option<i64>,
+    month: Option<i64>,
     records: Vec<RankRecord>,
     heroes: Vec<HeroRank>,
 }
 
-fn window_delta(points: &[RankPoint], now: i64, days: i64) -> Option<i32> {
-    let cutoff = now - days * DAY;
+fn window_delta(points: &[RankPoint], now: i64, days: i64) -> Option<i64> {
+    let cutoff = now.saturating_sub(days * DAY);
     points
         .iter()
-        .filter(|p| p.start >= cutoff)
+        .filter(|p| (cutoff..=now).contains(&p.start))
         .map(|p| p.delta)
         .reduce(|sum, d| sum + d)
+}
+
+fn position_points(points: &mut [RankPoint]) -> Option<(i64, i64)> {
+    let first = points.first()?;
+    let min_start = first.start;
+    let initial = first.points;
+    let span = points.last()?.start.abs_diff(min_start);
+    let (min_points, max_points) = points
+        .iter()
+        .map(|p| p.points)
+        .fold((initial, initial), |(min, max), value| {
+            (min.min(value), max.max(value))
+        });
+    let range = max_points - min_points;
+    let count = points.len();
+    for (index, point) in points.iter_mut().enumerate() {
+        let time_x = if count == 1 {
+            0.5
+        } else if span > 0 {
+            point.start.abs_diff(min_start) as f32 / span as f32
+        } else {
+            index as f32 / (count - 1) as f32
+        };
+        point.x = PLOT_LEFT + (PLOT_RIGHT - PLOT_LEFT) * time_x;
+        point.y = if range == 0 {
+            0.5
+        } else {
+            let value = (point.points - min_points) as f32 / range as f32;
+            PLOT_TOP + (PLOT_BOTTOM - PLOT_TOP) * (1. - value)
+        };
+    }
+    Some((min_points, max_points))
 }
 
 impl RankHistory {
@@ -76,9 +124,11 @@ impl RankHistory {
             let Some(delta) = game.ranked_delta else {
                 continue;
             };
+            let delta = i64::from(delta);
             cumulative += delta;
             let badge = game.ranked_badge;
-            let badge_changed = badge.is_some() && badge != previous_badge;
+            let badge_changed =
+                previous_badge.is_some() && badge.is_some() && badge != previous_badge;
             if badge.is_some() {
                 previous_badge = badge;
             }
@@ -96,31 +146,7 @@ impl RankHistory {
                 badge_changed,
             });
         }
-        if !points.is_empty() {
-            let min_start = points.iter().map(|point| point.start).min().unwrap_or(0);
-            let max_start = points.iter().map(|point| point.start).max().unwrap_or(0);
-            let min_points = points.iter().map(|point| point.points).min().unwrap_or(0);
-            let max_points = points.iter().map(|point| point.points).max().unwrap_or(0);
-            let span = max_start - min_start;
-            let range = max_points - min_points;
-            let count = points.len();
-            for (index, point) in points.iter_mut().enumerate() {
-                let time_x = if count == 1 {
-                    0.5
-                } else if span > 0 {
-                    (point.start - min_start) as f32 / span as f32
-                } else {
-                    index as f32 / (count - 1) as f32
-                };
-                point.x = PLOT_LEFT + (PLOT_RIGHT - PLOT_LEFT) * time_x;
-                point.y = if range == 0 {
-                    0.5
-                } else {
-                    let value = (point.points - min_points) as f32 / range as f32;
-                    PLOT_TOP + (PLOT_BOTTOM - PLOT_TOP) * (1. - value)
-                };
-            }
-        }
+        let bounds = position_points(&mut points);
         let latest_badge = ranked.iter().rev().find_map(|game| game.ranked_badge);
         let current = current_rank.or(latest_badge);
         let peak = ranked
@@ -142,41 +168,32 @@ impl RankHistory {
             if let Some(badge) = game.ranked_badge {
                 let record = tiers.entry(badge.tier()).or_insert(RankRecord {
                     badge,
-                    games: 0,
-                    wins: 0,
-                    losses: 0,
-                    points: None,
+                    tally: Tally::default(),
                 });
                 record.badge = record.badge.max(badge);
-                record.games += 1;
-                record.wins += usize::from(win);
-                record.losses += usize::from(!win);
-                if let Some(delta) = game.ranked_delta {
-                    record.points = Some(record.points.unwrap_or(0) + delta);
-                }
+                record.tally.add(win, game.ranked_delta);
             }
             let hero = heroes.entry(game.me.hero).or_insert(HeroRank {
                 hero: game.me.hero,
-                games: 0,
-                wins: 0,
-                losses: 0,
-                points: None,
+                tally: Tally::default(),
                 peak: None,
             });
-            hero.games += 1;
-            hero.wins += usize::from(win);
-            hero.losses += usize::from(!win);
-            if let Some(delta) = game.ranked_delta {
-                hero.points = Some(hero.points.unwrap_or(0) + delta);
-            }
+            hero.tally.add(win, game.ranked_delta);
             hero.peak = hero.peak.max(game.ranked_badge);
         }
         let mut records: Vec<RankRecord> = tiers.into_values().collect();
         records.sort_by_key(|record| Reverse(record.badge.tier()));
         let mut heroes: Vec<HeroRank> = heroes.into_values().collect();
-        heroes.sort_by_key(|hero| (Reverse(hero.games), Reverse(hero.wins), hero.hero));
+        heroes.sort_by_key(|hero| {
+            (
+                Reverse(hero.tally.games),
+                Reverse(hero.tally.wins),
+                hero.hero,
+            )
+        });
 
         Self {
+            bounds,
             missing: ranked_games - points.len(),
             points,
             ranked_games,
@@ -190,16 +207,16 @@ impl RankHistory {
     }
 }
 
-fn signed(value: i32) -> String {
+fn signed(value: i64) -> String {
     let sign = match value {
         value if value > 0 => "+",
         value if value < 0 => "-",
         _ => "",
     };
-    format!("{sign}{}", grouped(value.unsigned_abs().into()))
+    format!("{sign}{}", grouped(value.unsigned_abs()))
 }
 
-fn delta_color(value: Option<i32>) -> u32 {
+fn delta_color(value: Option<i64>) -> u32 {
     match value {
         Some(value) if value > 0 => WIN,
         Some(value) if value < 0 => LOSS,
@@ -207,7 +224,7 @@ fn delta_color(value: Option<i32>) -> u32 {
     }
 }
 
-fn delta_text(value: Option<i32>, size: f32) -> Div {
+fn delta_text(value: Option<i64>, size: f32) -> Div {
     let label = value.map_or_else(|| "—".into(), signed);
     text(label, size, delta_color(value)).font_weight(FontWeight::SEMIBOLD)
 }
@@ -295,30 +312,29 @@ fn point_tip(point: &RankPoint) -> impl Fn(&mut Window, &mut App) -> AnyView + '
     build::tip(lines)
 }
 
-fn chart(history: &RankHistory, compact: bool) -> Div {
+fn chart(history: &RankHistory, (min, max): (i64, i64), compact: bool) -> Div {
     let height = if compact { 160. } else { 220. };
-    let min = history
-        .points
-        .iter()
-        .map(|point| point.points)
-        .min()
-        .unwrap_or(0);
-    let max = history
-        .points
-        .iter()
-        .map(|point| point.points)
-        .max()
-        .unwrap_or(0);
-    let middle = ((i64::from(min) + i64::from(max)) / 2) as i32;
+    let middle = min.midpoint(max);
+    let ticks = [
+        Some(max),
+        (middle != min && middle != max).then_some(middle),
+        (min != max).then_some(min),
+    ];
     let axis = column()
         .w(dp(64.))
         .flex_none()
         .h(dp(height))
         .pt(dp(height * PLOT_TOP))
         .pb(dp(height * (1. - PLOT_BOTTOM)))
-        .justify_between()
+        .when(min == max, |axis| axis.justify_center())
+        .when(min != max, |axis| axis.justify_between())
         .items_end()
-        .children([max, middle, min].map(|value| text(signed(value), 12., MUTED)));
+        .children(
+            ticks
+                .into_iter()
+                .flatten()
+                .map(|value| text(signed(value), 12., MUTED)),
+        );
     let line_points: Vec<(f32, f32)> = history
         .points
         .iter()
@@ -402,8 +418,8 @@ fn chart(history: &RankHistory, compact: bool) -> Div {
         .child(line)
         .children(markers)
         .children(badges);
-    let first = history.points.first().map(|point| point.start).unwrap_or(0);
-    let last = history.points.last().map(|point| point.start).unwrap_or(0);
+    let first = history.points[0].start;
+    let last = history.points[history.points.len() - 1].start;
     panel()
         .p(dp(if compact { 14. } else { 20. }))
         .gap(dp(12.))
@@ -443,24 +459,8 @@ fn chart(history: &RankHistory, compact: bool) -> Div {
         )
 }
 
-fn table_line(cells: [Div; 5], widths: [f32; 5], compact: bool) -> Div {
-    row()
-        .w_full()
-        .px(dp(if compact { 10. } else { 14. }))
-        .children(
-            cells
-                .into_iter()
-                .zip(widths)
-                .enumerate()
-                .map(|(index, (cell, width))| {
-                    row()
-                        .w(relative(width))
-                        .min_w_0()
-                        .when(index != 0, |row| row.justify_end())
-                        .child(cell)
-                }),
-        )
-}
+const TIER_WIDTHS: [f32; 5] = [0.34, 0.12, 0.18, 0.16, 0.20];
+const HERO_WIDTHS: [f32; 6] = [0.26, 0.10, 0.16, 0.14, 0.16, 0.18];
 
 fn win_rate_cell(wins: usize, games: usize, size: f32) -> Div {
     let color = if wins * 2 >= games { WIN } else { LOSS };
@@ -483,16 +483,12 @@ fn record_row(record: &RankRecord, compact: bool) -> Div {
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_1(),
             ),
-        text(record.games.to_string(), size, TEXT_STAT),
-        text(
-            format!("{}W {}L", record.wins, record.losses),
-            size,
-            TEXT_STAT,
-        ),
-        win_rate_cell(record.wins, record.games, size),
-        delta_text(record.points, size),
+        text(record.tally.games.to_string(), size, TEXT_STAT),
+        text(record.tally.record(), size, TEXT_STAT),
+        win_rate_cell(record.tally.wins, record.tally.games, size),
+        delta_text(record.tally.points, size),
     ];
-    table_line(cells, [0.34, 0.12, 0.18, 0.16, 0.20], compact)
+    table_line(cells, TIER_WIDTHS, compact)
         .py(dp(8.))
         .border_t_1()
         .border_color(rgb(BORDER_SUBTLE))
@@ -521,35 +517,13 @@ fn hero_row(hero: &HeroRank, compact: bool) -> Div {
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_1(),
             ),
-        text(hero.games.to_string(), size, TEXT_STAT),
-        text(format!("{}W {}L", hero.wins, hero.losses), size, TEXT_STAT),
-        win_rate_cell(hero.wins, hero.games, size),
-        delta_text(hero.points, size),
+        text(hero.tally.games.to_string(), size, TEXT_STAT),
+        text(hero.tally.record(), size, TEXT_STAT),
+        win_rate_cell(hero.tally.wins, hero.tally.games, size),
+        delta_text(hero.tally.points, size),
+        row().min_w_0().child(peak),
     ];
-    let peak_cell = row().min_w_0().child(peak);
-    row()
-        .w_full()
-        .px(dp(if compact { 10. } else { 14. }))
-        .children(
-            cells
-                .into_iter()
-                .enumerate()
-                .map(|(index, cell)| {
-                    let width = [0.26, 0.10, 0.16, 0.14, 0.16][index];
-                    row()
-                        .w(relative(width))
-                        .min_w_0()
-                        .when(index != 0, |row| row.justify_end())
-                        .child(cell)
-                })
-                .chain(std::iter::once(
-                    row()
-                        .w(relative(0.18))
-                        .min_w_0()
-                        .justify_end()
-                        .child(peak_cell),
-                )),
-        )
+    table_line(cells, HERO_WIDTHS, compact)
         .py(dp(8.))
         .border_t_1()
         .border_color(rgb(BORDER_SUBTLE))
@@ -573,15 +547,8 @@ pub(in crate::ui) fn rank_view(games: &[Game], current_rank: Option<Rank>, compa
         .gap(dp(12.))
         .child(title("Rank progression", scope, compact))
         .child(summary_cards(&history, compact));
-    if history.points.is_empty() {
-        let message = if history.ranked_games == 0 {
-            "No ranked games loaded yet. Play a ranked match, or press Refresh to fetch ranked match history."
-        } else {
-            "Ranked games are loaded, but none reported rank points. Refresh after the next ranked match."
-        };
-        view = view.child(panel().p(dp(18.)).child(body(message, 14., MUTED)));
-    } else {
-        view = view.child(chart(&history, compact));
+    if let Some(bounds) = history.bounds {
+        view = view.child(chart(&history, bounds, compact));
         let mut note = String::from(
             "Cumulative rank points are relative to the first ranked game with reported progress.",
         );
@@ -599,11 +566,18 @@ pub(in crate::ui) fn rank_view(games: &[Game], current_rank: Option<Rank>, compa
         }
         note.push_str(" Sidebar filters do not change this view.");
         view = view.child(body(note, 12., MUTED));
+    } else {
+        let message = if history.ranked_games == 0 {
+            "No ranked games loaded yet. Play a ranked match, or press Refresh to fetch ranked match history."
+        } else {
+            "Ranked games are loaded, but none reported rank points. Refresh after the next ranked match."
+        };
+        view = view.child(panel().p(dp(18.)).child(body(message, 14., MUTED)));
     }
     if !history.records.is_empty() {
         let header = table_line(
             ["Rank", "Games", "W–L", "Win %", "Points"].map(label),
-            [0.34, 0.12, 0.18, 0.16, 0.20],
+            TIER_WIDTHS,
             compact,
         )
         .py(dp(9.))
@@ -620,25 +594,13 @@ pub(in crate::ui) fn rank_view(games: &[Game], current_rank: Option<Rank>, compa
             );
     }
     if !history.heroes.is_empty() {
-        let header = row()
-            .w_full()
-            .px(dp(if compact { 10. } else { 14. }))
-            .py(dp(9.))
-            .bg(rgb(SURFACE))
-            .children(
-                ["Hero", "Games", "W–L", "Win %", "Points", "Peak"]
-                    .map(label)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, cell)| {
-                        let width = [0.26, 0.10, 0.16, 0.14, 0.16, 0.18][index];
-                        row()
-                            .w(relative(width))
-                            .min_w_0()
-                            .when(index != 0, |row| row.justify_end())
-                            .child(cell)
-                    }),
-            );
+        let header = table_line(
+            ["Hero", "Games", "W–L", "Win %", "Points", "Peak"].map(label),
+            HERO_WIDTHS,
+            compact,
+        )
+        .py(dp(9.))
+        .bg(rgb(SURFACE));
         view = view
             .child(title("Ranked by hero", "Scored ranked games".into(), compact).mt(dp(6.)))
             .child(
@@ -654,7 +616,6 @@ pub(in crate::ui) fn rank_view(games: &[Game], current_rank: Option<Rank>, compa
 mod tests {
     use super::{DAY, RankHistory};
     use crate::model::{Game, Outcome, Rank};
-    use serde_json::json;
 
     fn ranked_game(
         id: u64,
@@ -664,20 +625,9 @@ mod tests {
         badge: Option<u32>,
         delta: Option<i32>,
     ) -> Game {
-        let mut game: Game = serde_json::from_value(json!({
-            "id": id,
-            "start": start,
-            "duration": 600,
-            "winner": if won { "Amber" } else { "Sapphire" },
-            "mode": 1,
-            "match_mode": 4,
-            "me": {
-                "account": 1, "hero": hero, "team": "Amber",
-                "kills": 2, "deaths": 3, "assists": 4, "souls": 10000, "last_hits": 42
-            },
-            "roster": null
-        }))
-        .unwrap();
+        let mut game = crate::model::test_game(id, hero, won);
+        game.start = start;
+        game.match_mode = Some(4);
         game.ranked_badge = badge.and_then(Rank::from_badge);
         game.ranked_delta = delta;
         game
@@ -697,6 +647,8 @@ mod tests {
         assert_eq!(history.ranked_games, 5);
         assert_eq!(history.missing, 1);
         assert_eq!(history.points.len(), 4);
+        assert!(!history.points[0].badge_changed);
+        assert!(history.points[1].badge_changed);
         assert_eq!(
             history
                 .points
@@ -718,10 +670,10 @@ mod tests {
         assert_eq!(history.week, Some(350));
         assert_eq!(history.month, Some(700));
         assert_eq!(history.records.len(), 1);
-        assert_eq!(history.records[0].games, 5);
-        assert_eq!(history.records[0].wins, 3);
-        assert_eq!(history.records[0].losses, 2);
-        assert_eq!(history.records[0].points, Some(700));
+        assert_eq!(history.records[0].tally.games, 5);
+        assert_eq!(history.records[0].tally.wins, 3);
+        assert_eq!(history.records[0].tally.record(), "3W 2L");
+        assert_eq!(history.records[0].tally.points, Some(700));
         assert_eq!(history.heroes.len(), 2);
     }
 
@@ -759,7 +711,7 @@ mod tests {
         assert!(history.records.is_empty());
         assert_eq!(history.heroes.len(), 1);
         assert_eq!(history.heroes[0].hero, 1);
-        assert_eq!(history.heroes[0].points, Some(0));
+        assert_eq!(history.heroes[0].tally.points, Some(0));
         assert_eq!(history.heroes[0].peak, None);
         assert_eq!(history.current, None);
         assert_eq!(history.peak, None);

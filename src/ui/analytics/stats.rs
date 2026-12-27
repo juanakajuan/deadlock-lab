@@ -1,7 +1,7 @@
 use crate::model::{Game, GameMode, Outcome};
 use std::{cmp::Reverse, collections::HashMap};
 
-pub(super) fn scored(games: &[Game], mode: Option<GameMode>) -> impl Iterator<Item = &Game> {
+pub(in crate::ui) fn scored(games: &[Game], mode: Option<GameMode>) -> impl Iterator<Item = &Game> {
     games.iter().filter(move |game| {
         mode.is_none_or(|mode| game.game_mode() == mode)
             && matches!(game.result(), Outcome::Win | Outcome::Loss)
@@ -34,19 +34,16 @@ pub(super) enum Metric {
 impl Metric {
     pub(super) fn value(self, game: &Game) -> Option<f64> {
         let me = &game.me;
-        let per_minute = |value: u32| {
-            (game.duration > 0).then(|| f64::from(value) * 60. / f64::from(game.duration))
-        };
         match self {
             Self::Kills => Some(me.kills.into()),
             Self::Deaths => Some(me.deaths.into()),
             Self::Assists => Some(me.assists.into()),
-            Self::SoulsPerMinute => per_minute(me.souls),
-            Self::LastHitsPerMinute => per_minute(me.last_hits),
+            Self::SoulsPerMinute => game.per_minute(me.souls),
+            Self::LastHitsPerMinute => game.per_minute(me.last_hits),
             Self::Damage => me.damage.map(f64::from),
             Self::Healing => me.healing.map(f64::from),
-            Self::DamagePerMinute => per_minute(me.damage?),
-            Self::HealingPerMinute => per_minute(me.healing?),
+            Self::DamagePerMinute => game.per_minute(me.damage?),
+            Self::HealingPerMinute => game.per_minute(me.healing?),
         }
     }
 
@@ -60,14 +57,17 @@ impl Metric {
         ((count > 0).then(|| sum / count as f64), count)
     }
 
-    pub(super) fn record<'a>(self, games: &[&'a Game]) -> Option<(f64, &'a Game)> {
-        games
+    pub(super) fn record<'a>(self, games: &[&'a Game]) -> (Option<(f64, &'a Game)>, usize) {
+        let mut count = 0;
+        let best = games
             .iter()
             .filter_map(|&game| Some((self.value(game)?, game)))
+            .inspect(|_| count += 1)
             .max_by(|(a, left), (b, right)| {
                 a.total_cmp(b)
                     .then_with(|| (left.start, left.id).cmp(&(right.start, right.id)))
-            })
+            });
+        (best, count)
     }
 
     pub(super) fn difference(self, current: f64, average: f64) -> (f64, std::cmp::Ordering) {

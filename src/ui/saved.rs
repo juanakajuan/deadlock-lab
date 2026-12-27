@@ -124,6 +124,11 @@ impl Saved {
         if self.unreadable {
             return false;
         }
+        let key = format!("saved-{}.json", self.account);
+        let Ok(_lock) = local.lock_for_update(&key) else {
+            self.save_error = true;
+            return false;
+        };
         let Some(mut entries) =
             Self::read(local, self.account).filter(|current| *current == self.entries)
         else {
@@ -131,9 +136,7 @@ impl Saved {
             return false;
         };
         change(&mut entries);
-        self.save_error = local
-            .save(&format!("saved-{}.json", self.account), &entries)
-            .is_err();
+        self.save_error = local.save(&key, &entries).is_err();
         if self.save_error {
             return false;
         }
@@ -142,7 +145,7 @@ impl Saved {
     }
 
     pub(super) fn complete(&mut self, local: &Local, games: &[Game]) {
-        if self.unreadable || self.save_error {
+        if self.unreadable {
             return;
         }
         let roster = |game: &Game| {
@@ -159,6 +162,9 @@ impl Saved {
             && let Some(full) = roster(game)
         {
             game.as_mut().clone_from(full);
+        }
+        if self.save_error {
+            return;
         }
         let upgrades: Vec<_> = self
             .entries
@@ -220,10 +226,11 @@ impl Saved {
         }
         let index = self.entries.iter().position(|b| b.game.id == game.id);
         let saved = self.update(local, |entries| {
+            let bookmark = Bookmark { game, note };
             if let Some(i) = index {
-                entries[i].note = note;
+                entries[i] = bookmark;
             } else {
-                entries.insert(0, Bookmark { game, note });
+                entries.insert(0, bookmark);
             }
         });
         if saved {
@@ -483,8 +490,13 @@ impl Tracker {
                                 .font_weight(FontWeight::SEMIBOLD),
                         )
                         .on_click(cx.listener(|v, _, _, cx| {
+                            let before = v.saved.selected_game().map(|game| game.id);
                             v.saved.confirm(&v.local);
-                            v.reset_details(cx);
+                            if v.view == View::Saved
+                                && before != v.saved.selected_game().map(|game| game.id)
+                            {
+                                v.reset_details(cx);
+                            }
                             cx.notify();
                         })),
                     ),
@@ -615,39 +627,21 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::{Dialog, Draft, Game, Keystroke, Local, NOTE_LIMIT, Saved};
-    use std::{env, fs, process::Command, thread};
+    use std::fs;
 
     fn with_local(test: impl FnOnce(&Local)) {
-        if let Some(path) = env::var_os("SAVED_TEST_HOME") {
-            assert_eq!(env::var_os("XDG_DATA_HOME"), Some(path));
-            test(&Local::discover());
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
-        let result = Command::new(env::current_exe().unwrap())
-            .args(["--exact", thread::current().name().unwrap()])
-            .env("XDG_DATA_HOME", dir.path())
-            .env("SAVED_TEST_HOME", dir.path())
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stdout)
-        );
-        assert!(dir.path().join("deadlock-lab").exists());
+        let data = dir.path().join("deadlock-lab");
+        test(&Local::in_dir(data.clone()));
+        assert!(data.is_dir());
     }
 
     fn game(account: u32, id: u64) -> Game {
-        let me = serde_json::json!({
-            "account": account, "hero": 6, "team": "Amber", "kills": 5, "deaths": 3,
-            "assists": 2, "souls": 12345, "last_hits": 67, "award": "Mvp"
-        });
-        serde_json::from_value(serde_json::json!({
-            "id": id, "start": id, "duration": 1200, "winner": "Amber", "mode": 1,
-            "me": me, "roster": [me], "details_checked": true
-        }))
-        .unwrap()
+        let mut game = crate::model::test_game(id, 6, true);
+        game.me.account = account;
+        game.me.award = Some(crate::model::Award::Mvp);
+        game.roster = Some(vec![game.me.clone()]);
+        game
     }
 
     #[test]
@@ -780,19 +774,42 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_file_blocks_changes_even_if_it_breaks_after_loading() {
+    fn retry_after_a_busy_writer_preserves_the_late_scoreboard() {
         with_local(|local| {
             let mut saved = Saved::load(local, 7);
-            saved.save(local, game(7, 1), "Keep".into());
-            let path = std::path::PathBuf::from(env::var_os("XDG_DATA_HOME").unwrap())
-                .join("deadlock-lab/saved-7.json");
-            fs::write(&path, "[").unwrap();
-            saved.dialog = Some(Dialog::Remove(1));
+            let partial = Game {
+                roster: None,
+                ..game(7, 1)
+            };
+            assert!(saved.save(local, partial.clone(), String::new()));
+            saved.edit(partial);
+            saved.key(local, &Keystroke::parse("x->X").unwrap());
+            let writer = local.lock_for_update("saved-7.json").unwrap();
             saved.confirm(local);
-            assert!(saved.dialog_open());
-            assert_eq!(saved.find(1).unwrap().note, "Keep");
-            assert!(!Saved::load(local, 7).save(local, game(7, 2), String::new()));
-            assert_eq!(fs::read_to_string(path).unwrap(), "[");
+            assert!(saved.dialog_open() && saved.save_error);
+            saved.complete(local, &[game(7, 1)]);
+            drop(writer);
+            saved.confirm(local);
+            let reloaded = Saved::load(local, 7);
+            let entry = reloaded.find(1).unwrap();
+            assert_eq!(entry.game, game(7, 1));
+            assert_eq!(entry.note, "X");
         });
+    }
+
+    #[test]
+    fn unreadable_file_blocks_changes_even_if_it_breaks_after_loading() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = &Local::in_dir(dir.path().into());
+        let mut saved = Saved::load(local, 7);
+        saved.save(local, game(7, 1), "Keep".into());
+        let path = dir.path().join("saved-7.json");
+        fs::write(&path, "[").unwrap();
+        saved.dialog = Some(Dialog::Remove(1));
+        saved.confirm(local);
+        assert!(saved.dialog_open());
+        assert_eq!(saved.find(1).unwrap().note, "Keep");
+        assert!(!Saved::load(local, 7).save(local, game(7, 2), String::new()));
+        assert_eq!(fs::read_to_string(path).unwrap(), "[");
     }
 }

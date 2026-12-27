@@ -141,7 +141,7 @@ pub struct Game {
     pub roster: Option<Vec<Player>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<Vec<Moment>>,
-    #[serde(default)]
+    #[serde(default, rename = "details_with_raw_inventory")]
     pub details_checked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranked_badge: Option<Rank>,
@@ -149,7 +149,47 @@ pub struct Game {
     pub ranked_delta: Option<i32>,
 }
 
+#[cfg(test)]
+pub(crate) fn test_game(id: u64, hero: u32, won: bool) -> Game {
+    Game {
+        id,
+        start: i64::try_from(id).unwrap() * 1000,
+        duration: 600,
+        mode: 1,
+        match_mode: None,
+        winner: if won { Team::Amber } else { Team::Sapphire },
+        me: Player {
+            account: 1,
+            outcome: None,
+            hero,
+            team: Team::Amber,
+            kills: 2,
+            deaths: 5,
+            assists: 4,
+            souls: 10000,
+            last_hits: 42,
+            damage: None,
+            healing: None,
+            level: None,
+            denies: None,
+            damage_taken: None,
+            boss_damage: None,
+            award: None,
+            items: None,
+        },
+        roster: None,
+        timeline: None,
+        details_checked: true,
+        ranked_badge: None,
+        ranked_delta: None,
+    }
+}
+
 impl Game {
+    pub fn per_minute(&self, value: u32) -> Option<f64> {
+        (self.duration > 0).then(|| f64::from(value) * 60. / f64::from(self.duration))
+    }
+
     pub fn result(&self) -> Outcome {
         self.me.outcome.unwrap_or(if self.winner == self.me.team {
             Outcome::Win

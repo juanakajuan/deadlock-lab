@@ -80,17 +80,14 @@ impl PerformanceMetric {
 
     pub fn value(self, game: &Game) -> Option<f64> {
         let me = &game.me;
-        let per_minute = |value: u32| {
-            (game.duration > 0).then_some(f64::from(value) * 60. / f64::from(game.duration))
-        };
         match self {
             Self::Kda => {
                 Some((f64::from(me.kills) + f64::from(me.assists)) / f64::from(me.deaths.max(1)))
             }
-            Self::SoulsPerMinute => per_minute(me.souls),
-            Self::DamagePerMinute => per_minute(me.damage?),
-            Self::ObjectiveDamagePerMinute => per_minute(me.boss_damage?),
-            Self::HealingPerMinute => per_minute(me.healing?),
+            Self::SoulsPerMinute => game.per_minute(me.souls),
+            Self::DamagePerMinute => game.per_minute(me.damage?),
+            Self::ObjectiveDamagePerMinute => game.per_minute(me.boss_damage?),
+            Self::HealingPerMinute => game.per_minute(me.healing?),
         }
     }
 
@@ -183,45 +180,19 @@ pub fn score_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Player, Rank, Team};
-
-    fn player() -> Player {
-        Player {
-            outcome: None,
-            account: 1,
-            hero: 7,
-            team: Team::Amber,
-            kills: 4,
-            deaths: 4,
-            assists: 8,
-            souls: 12000,
-            last_hits: 100,
-            damage: Some(24000),
-            healing: Some(6000),
-            level: None,
-            denies: None,
-            damage_taken: None,
-            boss_damage: Some(12000),
-            award: None,
-            items: None,
-        }
-    }
+    use crate::model::test_game;
 
     fn game() -> Game {
-        Game {
-            id: 1,
-            start: 1,
-            duration: 1200,
-            winner: Team::Amber,
-            mode: 1,
-            match_mode: None,
-            me: player(),
-            roster: None,
-            timeline: None,
-            details_checked: true,
-            ranked_badge: None,
-            ranked_delta: None,
-        }
+        let mut game = test_game(1, 7, true);
+        game.duration = 1200;
+        game.me.kills = 4;
+        game.me.deaths = 4;
+        game.me.assists = 8;
+        game.me.souls = 12000;
+        game.me.damage = Some(24000);
+        game.me.healing = Some(6000);
+        game.me.boss_damage = Some(12000);
+        game
     }
 
     fn baseline() -> HeroBaseline {

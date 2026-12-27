@@ -1,19 +1,6 @@
 use super::stats::*;
-use crate::model::{Award, Game, GameMode, Outcome};
+use crate::model::{Award, GameMode, Outcome, test_game as game};
 use std::{cmp::Ordering, collections::HashMap};
-
-fn game(id: u64, hero: u32, won: bool) -> Game {
-    serde_json::from_value(serde_json::json!({
-        "id": id, "start": id * 1000, "duration": 600,
-        "mode": 1, "winner": if won { "Amber" } else { "Sapphire" },
-        "details_checked": true,
-        "me": {
-            "account": 1, "hero": hero, "team": "Amber",
-            "kills": 2, "deaths": 5, "assists": 4, "souls": 10000, "last_hits": 42
-        }
-    }))
-    .unwrap()
-}
 
 #[test]
 fn previous_requires_earlier_start_same_hero_mode_and_scored_result() {
@@ -93,16 +80,19 @@ fn records_use_selected_mode_and_keep_real_zeros_distinct_from_missing_stats() {
     penalty.me.kills = 50;
     let history = [ranked, short, long, penalty];
     let games: Vec<_> = scored(&history, Some(GameMode::Standard)).collect();
-    assert_eq!(Metric::Kills.record(&games), Some((8., &history[2])));
+    assert_eq!(Metric::Kills.record(&games), (Some((8., &history[2])), 2));
     assert_eq!(
         Metric::SoulsPerMinute.record(&games),
-        Some((2000., &history[1]))
+        (Some((2000., &history[1])), 2)
     );
-    assert_eq!(Metric::Damage.record(&games), Some((0., &history[1])));
-    assert_eq!(Metric::Healing.record(&games), None);
+    assert_eq!(Metric::Damage.record(&games), (Some((0., &history[1])), 1));
+    assert_eq!(Metric::Healing.record(&games), (None, 0));
     let all: Vec<_> = scored(&history, None).collect();
-    assert_eq!(Metric::Healing.record(&all), Some((12345., &history[0])));
-    assert_eq!(Metric::Kills.record(&all), Some((30., &history[0])));
+    assert_eq!(
+        Metric::Healing.record(&all),
+        (Some((12345., &history[0])), 1)
+    );
+    assert_eq!(Metric::Kills.record(&all), (Some((30., &history[0])), 3));
 }
 
 #[test]

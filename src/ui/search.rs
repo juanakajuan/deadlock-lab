@@ -14,25 +14,21 @@ impl Tracker {
     pub(super) fn search_key(&mut self, key: &Keystroke, cx: &mut Context<Self>) {
         let modified = key.modifiers.control || key.modifiers.platform;
         let filters = &mut self.filters;
-        let editing = filters.focus == Focus::Query;
-        let focus = match key.key.as_str() {
-            "f" if modified => Some(Focus::Query),
-            "escape" if filters.focus == Focus::Heroes => Some(Focus::None),
-            "enter" if editing => Some(Focus::None),
-            _ => None,
-        };
-        if let Some(focus) = focus {
-            filters.focus = focus;
-            cx.notify();
-            return;
-        }
-        match key.key.as_str() {
-            "escape" if editing || !filters.query.is_empty() => {
+        match (key.key.as_str(), filters.focus) {
+            ("f", _) if modified => {
+                filters.focus = Focus::Query;
+                return cx.notify();
+            }
+            ("escape", Focus::Heroes) | ("enter", Focus::Query) => {
+                filters.focus = Focus::None;
+                return cx.notify();
+            }
+            ("escape", focus) if focus == Focus::Query || !filters.query.is_empty() => {
                 filters.focus = Focus::None;
                 filters.query.clear();
             }
-            _ if !editing => return,
-            "v" if modified => {
+            (_, Focus::None | Focus::Heroes) => return,
+            ("v", _) if modified => {
                 let Some(value) = cx.read_from_clipboard().and_then(|item| item.text()) else {
                     return;
                 };
@@ -43,8 +39,8 @@ impl Tracker {
                     .take(QUERY_LIMIT)
                     .collect();
             }
-            "a" if modified => filters.query.clear(),
-            "backspace" => {
+            ("a", _) if modified => filters.query.clear(),
+            ("backspace", _) => {
                 filters.query.pop();
             }
             _ if modified || key.modifiers.alt => return,

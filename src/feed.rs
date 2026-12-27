@@ -883,6 +883,14 @@ mod tests {
         let saved = serde_json::to_vec(&book).unwrap();
         let reloaded: Library = serde_json::from_slice(&saved).unwrap();
         assert!(reloaded.complete(2));
+
+        let mut filtered = serde_json::to_value(&book).unwrap();
+        let game = filtered["games"][0].as_object_mut().unwrap();
+        game.remove("details_with_raw_inventory");
+        game.insert("details_checked".into(), json!(true));
+        let old: Library = serde_json::from_value(filtered).unwrap();
+        assert!(old.games[0].roster.is_some());
+        assert!(!old.complete(2));
     }
 
     #[test]

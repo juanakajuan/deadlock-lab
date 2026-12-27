@@ -13,7 +13,7 @@ struct Cursor {
     offset: u64,
     tail: Vec<u8>,
     active: Option<u64>,
-    creation: Option<(u64, Vec<u8>)>,
+    checkpoint: Option<(u64, Vec<u8>)>,
 }
 
 impl MatchLog {
@@ -37,7 +37,7 @@ impl MatchLog {
         let overlap = old.tail.len() as u64;
         file.seek(SeekFrom::Start(old.offset - overlap))?;
         (&mut file).take(overlap).read_to_end(&mut next.tail)?;
-        let unchanged = if let Some((offset, expected)) = &old.creation {
+        let unchanged = if let Some((offset, expected)) = &old.checkpoint {
             let mut actual = Vec::new();
             file.seek(SeekFrom::Start(*offset))?;
             (&mut file)
@@ -51,7 +51,7 @@ impl MatchLog {
         if unchanged && next.created == old.created && next.tail == old.tail {
             next.offset = old.offset;
             next.active = old.active;
-            next.creation.clone_from(&old.creation);
+            next.checkpoint.clone_from(&old.checkpoint);
         } else {
             file.rewind()?;
             next.tail.clear();
@@ -70,13 +70,14 @@ impl MatchLog {
             next.tail.extend_from_slice(&line[n.saturating_sub(256)..]);
             next.tail.drain(..next.tail.len().saturating_sub(256));
             let previous = next.active;
-            ids.extend(completed(&line, &mut next.active));
-            if next.active != previous {
+            let finished = completed(&line, &mut next.active);
+            if next.active != previous && next.active.is_some()
+                || previous.is_none() && finished.is_some()
+            {
                 let len = n.min(128);
-                next.creation = next
-                    .active
-                    .map(|_| (next.offset - len as u64, line[n - len..].to_vec()));
+                next.checkpoint = Some((next.offset - len as u64, line[n - len..].to_vec()));
             }
+            ids.extend(finished);
         }
         self.cursor = next;
         ids.retain(|id| self.seen.insert(*id));
@@ -139,6 +140,13 @@ mod tests {
             prefix(22) + "OnGameStateChanged: PostGame (8)\n",
         )?;
         assert_eq!(log.poll(file.path())?, [22]);
+        for id in [23, 24] {
+            fs::write(
+                file.path(),
+                format!("Lobby 1 for Match {id} destroyed\n{}\n", "x".repeat(300)),
+            )?;
+            assert_eq!(log.poll(file.path())?, [id]);
+        }
         Ok(())
     }
 

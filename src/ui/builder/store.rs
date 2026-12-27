@@ -29,7 +29,6 @@ impl Tracker {
             Source::Loading => ("Updating items…", MUTED),
             Source::Offline if b.catalog.items.is_empty() => ("Shop unavailable", LOSS),
             Source::Offline => ("Offline · local stats", GOLD),
-            Source::Local => ("Local stats", MUTED),
             Source::Updated(_) => ("Deadlock API · updated", WIN),
         };
         let filters = std::iter::once((None, "All", TEXT))

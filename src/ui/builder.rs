@@ -26,7 +26,6 @@ enum Focus {
 }
 
 enum Source {
-    Local,
     Loading,
     Updated(Instant),
     Offline,
@@ -50,7 +49,7 @@ impl Builder {
         Self {
             library: Library::load(local),
             catalog: Rc::new(Catalog::load(local)),
-            source: Source::Local,
+            source: Source::Offline,
             stage: 0,
             focus: Focus::None,
             query: String::new(),

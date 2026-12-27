@@ -137,6 +137,18 @@ impl Local {
         }
     }
 
+    pub fn lock_for_update(&self, key: &str) -> io::Result<fs::File> {
+        fs::create_dir_all(&self.data)?;
+        let lock = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(self.data.join(format!("{key}.lock")))?;
+        lock.try_lock()?;
+        Ok(lock)
+    }
+
     pub fn save(&self, key: &str, value: &impl Serialize) -> io::Result<()> {
         fs::create_dir_all(&self.data)?;
         let temp = self.data.join(format!("{key}.{}.tmp", std::process::id()));
@@ -235,14 +247,14 @@ mod tests {
     fn custom_builds_survive_reopening_and_failed_saves_protect_existing_data() {
         use crate::builds::Library;
         let dir = tempfile::tempdir().unwrap();
-        let local = Local {
-            data: dir.path().into(),
-            detected: None,
-            log: None,
-        };
+        let local = Local::in_dir(dir.path().into());
         let mut library = Library::load(&local);
         library.draft.name = "Dynamo".into();
         library.draft.add(0, 968099481);
+        let writer = local.lock_for_update("builds.json").unwrap();
+        assert!(library.save(&local).is_err());
+        assert!(library.dirty());
+        drop(writer);
         library.save(&local).unwrap();
         library.open(None);
         library.draft.name = "Fast".into();

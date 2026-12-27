@@ -184,23 +184,6 @@ impl Pane {
     }
 }
 
-#[derive(Default)]
-struct Glides([Option<Glide>; Pane::COUNT]);
-
-impl Glides {
-    fn clear(&mut self, pane: Pane) {
-        self.0[pane.index()] = None;
-    }
-
-    fn clear_all(&mut self) {
-        self.0 = [None, None, None, None, None];
-    }
-
-    fn slot(&mut self, pane: Pane) -> &mut Option<Glide> {
-        &mut self.0[pane.index()]
-    }
-}
-
 struct ScrollbarDrag {
     pane: Pane,
     grab: Pixels,
@@ -214,7 +197,7 @@ pub(super) struct ScrollTarget {
 
 pub(super) struct ScrollOverlay {
     tracker: Entity<Tracker>,
-    glides: Glides,
+    glides: [Option<Glide>; Pane::COUNT],
     scrollbar_drag: Option<ScrollbarDrag>,
     hovered_scrollbar: Option<Pane>,
 }
@@ -223,20 +206,19 @@ impl ScrollOverlay {
     pub(super) fn new(tracker: Entity<Tracker>) -> Self {
         Self {
             tracker,
-            glides: Glides::default(),
+            glides: Default::default(),
             scrollbar_drag: None,
             hovered_scrollbar: None,
         }
     }
 
     pub(super) fn clear(&mut self, pane: Pane) {
-        self.glides.clear(pane);
+        self.glides[pane.index()] = None;
     }
 
     pub(super) fn clear_all(&mut self) {
-        self.glides.clear_all();
-        self.scrollbar_drag = None;
-        self.hovered_scrollbar = None;
+        self.glides = Default::default();
+        self.clear_drag();
     }
 
     pub(super) fn clear_drag(&mut self) {
@@ -253,7 +235,7 @@ impl ScrollOverlay {
         let mut moving = [None; 2];
         let mut count = 0;
         for target in targets.iter().flatten() {
-            if Glide::advance(self.glides.slot(target.pane), &target.handle) {
+            if Glide::advance(&mut self.glides[target.pane.index()], &target.handle) {
                 moving[count] = Some(target.view);
                 count += 1;
             }
@@ -328,7 +310,7 @@ impl ScrollOverlay {
             self.scrollbar_drag = None;
             return;
         };
-        self.glides.clear(pane);
+        self.clear(pane);
         target
             .handle
             .set_offset(point(target.handle.offset().x, bar.offset(y, grab)));
@@ -357,7 +339,7 @@ impl ScrollOverlay {
         let Some(target) = self.target_at(event.position, cx) else {
             return;
         };
-        let motion = self.glides.slot(target.pane);
+        let motion = &mut self.glides[target.pane.index()];
         let Some(delta) = glide_delta(event.delta, motion.is_some()) else {
             if *TRACE_SCROLL {
                 eprintln!("scroll pass delta={:?}", event.delta);

@@ -356,9 +356,6 @@ fn bulk_awards(rows: Vec<BulkMatch>, account: u32) -> Vec<(u64, Option<Award>)> 
 }
 
 pub fn awards(account: u32, ids: &[u64]) -> Result<Vec<(u64, Option<Award>)>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
     let query = ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
     let rows: Vec<BulkMatch> = get(&format!(
         "matches/metadata?match_ids={query}&account_ids={account}&only_filtered_players=true&include_info=false&include_player_info=false&extra_player_columns=mvp_rank&limit={}",
@@ -374,9 +371,6 @@ struct SteamProfile {
 }
 
 pub fn profiles(ids: &[u32]) -> Result<Vec<Profile>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
     let query = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let rows: Vec<SteamProfile> = get(&format!("players/steam?account_ids={query}"))?;
     Ok(rows
@@ -756,7 +750,10 @@ mod tests {
         .unwrap();
         let game = metadata.match_info.scoreboard(42, 5).unwrap().unwrap();
         assert_eq!(game.me.damage, Some(950));
-        assert_eq!(game.me.items, Some(vec![3077079169, 968099481]));
+        assert_eq!(
+            game.me.items,
+            Some(vec![2656490109, 2656490109, 3077079169, 968099481])
+        );
         assert_eq!(game.players()[0].items, Some(vec![1548066885]));
         assert_eq!(game.players()[2].items, Some(vec![]));
         let events: Vec<_> = game

@@ -133,7 +133,10 @@ fn mode_options(games: &[Game]) -> impl Iterator<Item = Option<GameMode>> {
 }
 
 fn ago(game: &Game, now: i64) -> String {
-    let minutes = (now - game.start - i64::from(game.duration)) / 60;
+    let minutes = now
+        .saturating_sub(game.start)
+        .saturating_sub(i64::from(game.duration))
+        / 60;
     match minutes {
         ..=0 => "Just now".into(),
         1..60 => format!("{minutes}m ago"),
@@ -161,15 +164,8 @@ impl HeroSummary {
 
 fn top_heroes(games: &[Game], mode: Option<GameMode>, limit: usize) -> Vec<HeroSummary> {
     let mut totals: HashMap<u32, (usize, usize)> = HashMap::new();
-    for game in games
-        .iter()
-        .filter(|g| mode.is_none_or(|m| g.game_mode() == m))
-    {
-        let win = match game.result() {
-            Outcome::Win => true,
-            Outcome::Loss => false,
-            _ => continue,
-        };
+    for game in analytics::scored(games, mode) {
+        let win = game.result() == Outcome::Win;
         let entry = totals.entry(game.me.hero).or_insert((0, 0));
         entry.0 += usize::from(win);
         entry.1 += 1;
@@ -656,7 +652,7 @@ mod tests {
     use super::{
         Filter, HeroSummary, HistoryFilters, Session, match_count_label, mode_options, top_heroes,
     };
-    use crate::model::{Award, Game, GameMode, Outcome, Player, Team};
+    use crate::model::{Award, Game, GameMode, Outcome, Team, test_game};
     use chrono::{Local, TimeZone};
 
     fn visible_indices(games: &[Game], result: Filter, mode: Option<GameMode>) -> Vec<usize> {
@@ -671,36 +667,9 @@ mod tests {
 
     fn game(mode: u32, match_mode: Option<u32>, winner: Team) -> Game {
         Game {
-            id: 1,
-            start: 0,
-            duration: 0,
             mode,
             match_mode,
-            winner,
-            me: Player {
-                account: 1,
-                outcome: None,
-                hero: 1,
-                team: Team::Amber,
-                kills: 0,
-                deaths: 0,
-                assists: 0,
-                souls: 0,
-                last_hits: 0,
-                damage: None,
-                healing: None,
-                level: None,
-                denies: None,
-                damage_taken: None,
-                boss_damage: None,
-                award: None,
-                items: None,
-            },
-            roster: None,
-            timeline: None,
-            details_checked: false,
-            ranked_badge: None,
-            ranked_delta: None,
+            ..test_game(1, 1, winner == Team::Amber)
         }
     }
 

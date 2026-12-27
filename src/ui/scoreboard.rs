@@ -56,7 +56,7 @@ impl BoardLayout {
         let inventories = players.iter().filter_map(|p| p.items.as_deref());
         let slots = inventories
             .clone()
-            .map(<[u32]>::len)
+            .map(|ids| build::visible_items(ids).count())
             .max()
             .unwrap_or(0)
             .max(1);
@@ -108,24 +108,30 @@ impl Stat {
         }
     }
 
-    fn leader_value(self, players: &[Player]) -> Option<u32> {
-        matches!(
-            self,
-            Self::Kills
-                | Self::Assists
-                | Self::Souls
-                | Self::Damage
-                | Self::BossDamage
-                | Self::Healing
-        )
-        .then(|| players.iter().filter_map(|p| self.value(p)).max())
-        .flatten()
-        .filter(|&n| n > 0)
+    fn leader_color(self) -> Option<u32> {
+        match self {
+            Self::Souls => Some(SOULS),
+            Self::Healing => Some(WIN),
+            Self::Kills => Some(LOSS),
+            Self::Assists => Some(SAPPHIRE),
+            Self::Damage => Some(AMBER),
+            Self::BossDamage => Some(GOLD),
+            _ => None,
+        }
     }
 
-    #[cfg(test)]
-    fn leads(self, value: Option<u32>, players: &[Player]) -> bool {
-        value.is_some() && value == self.leader_value(players)
+    fn leader_value(self, players: &[Player]) -> Option<u32> {
+        self.leader_color()?;
+        players
+            .iter()
+            .filter_map(|p| self.value(p))
+            .max()
+            .filter(|&n| n > 0)
+    }
+
+    fn highlight(self, value: Option<u32>, best: Option<u32>) -> Option<u32> {
+        self.leader_color()
+            .filter(|_| value.is_some() && value == best)
     }
 
     fn width(self, compact: bool) -> f32 {
@@ -389,7 +395,7 @@ impl Tracker {
         &self,
         team: Team,
         winner: bool,
-        souls: u32,
+        souls: u64,
         layout: BoardLayout,
         cx: &Context<Self>,
     ) -> Div {
@@ -446,9 +452,7 @@ impl Tracker {
                                 row()
                                     .gap(dp(4.))
                                     .child(icon("souls.svg", 12., SOULS))
-                                    .child(
-                                        text(number(Some(souls)), 12., SOULS).line_height(dp(14.)),
-                                    ),
+                                    .child(text(grouped(souls), 12., SOULS).line_height(dp(14.))),
                             ),
                     ),
             )
@@ -517,7 +521,7 @@ impl Tracker {
             compact, height, ..
         } = layout;
         let players = self.sort.team(game, team);
-        let souls = players.iter().map(|p| p.souls).sum();
+        let souls = players.iter().map(|p| u64::from(p.souls)).sum();
         let tint = if team == Team::Amber { AMBER } else { SAPPHIRE };
         let columns = self.sort.columns();
         let leaders: Vec<Option<u32>> = columns
@@ -639,19 +643,12 @@ impl Tracker {
                 .child(row().flex_none().gap(layout.column_gap()).children(
                     columns.iter().enumerate().map(|(col, &(stat, _))| {
                         let value = stat.value(p);
-                        let leader = value.is_some() && value == leaders[col];
+                        let highlight = stat.highlight(value, leaders[col]);
+                        let leader = highlight.is_some();
                         let color = if value.is_none() || stat == Stat::Deaths {
                             MUTED
-                        } else if leader {
-                            match stat {
-                                Stat::Souls => SOULS,
-                                Stat::Healing => WIN,
-                                Stat::Kills => LOSS,
-                                Stat::Assists => SAPPHIRE,
-                                Stat::Damage => AMBER,
-                                Stat::BossDamage => GOLD,
-                                _ => TEXT,
-                            }
+                        } else if let Some(color) = highlight {
+                            color
                         } else if mine {
                             GOLD
                         } else if stat == Stat::Souls {
@@ -874,12 +871,24 @@ impl Tracker {
                     .when(offline, |c| c.child(retry("retry-scoreboard", "Retry", cx))),
             );
         }
-        let kills = |team| {
-            game.players()
+        let team_kills = |team| {
+            let kills = game
+                .players()
                 .iter()
                 .filter(|p| p.team == team)
-                .map(|p| p.kills)
-                .sum::<u32>()
+                .map(|p| u64::from(p.kills))
+                .sum::<u64>();
+            let (path, color) = match team {
+                Team::Amber => ("amber.png", AMBER),
+                Team::Sapphire => ("sapphire.png", SAPPHIRE),
+            };
+            let icon = artwork(path).size(dp(18.)).object_fit(ObjectFit::Contain);
+            let count = heading(kills.to_string(), 19.).text_color(rgb(color));
+            let group = row().gap(dp(6.));
+            match team {
+                Team::Amber => group.child(icon).child(count),
+                Team::Sapphire => group.child(count).child(icon),
+            }
         };
         let layout = BoardLayout::new(viewport, game.players());
         pane.child(
@@ -914,33 +923,9 @@ impl Tracker {
                     row()
                         .gap(dp(10.))
                         .child(label("TEAM KILLS").mr(dp(4.)))
-                        .child(
-                            row()
-                                .gap(dp(6.))
-                                .child(
-                                    artwork("amber.png")
-                                        .size(dp(18.))
-                                        .object_fit(ObjectFit::Contain),
-                                )
-                                .child(
-                                    heading(kills(Team::Amber).to_string(), 19.)
-                                        .text_color(rgb(AMBER)),
-                                ),
-                        )
+                        .child(team_kills(Team::Amber))
                         .child(heading(":", 17.).text_color(rgb(MUTED)))
-                        .child(
-                            row()
-                                .gap(dp(6.))
-                                .child(
-                                    heading(kills(Team::Sapphire).to_string(), 19.)
-                                        .text_color(rgb(SAPPHIRE)),
-                                )
-                                .child(
-                                    artwork("sapphire.png")
-                                        .size(dp(18.))
-                                        .object_fit(ObjectFit::Contain),
-                                ),
-                        ),
+                        .child(team_kills(Team::Sapphire)),
                 ),
         )
         .child(self.scoreboard(feed, game, Team::Amber, layout, cx))
@@ -952,28 +937,33 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::{Game, Player, Sort, Stat, Team, number};
-    use crate::model::Award;
+    use crate::model::{Award, test_game};
 
     #[test]
     fn match_leaders_include_ties_and_exclude_deaths_and_empty_stats() {
-        let player = |team, kills, healing| -> Player {
-            serde_json::from_value(serde_json::json!({
-                "account": 1, "hero": 1, "team": team, "kills": kills, "deaths": 2,
-                "assists": 0, "souls": 2500, "last_hits": 0, "healing": healing
-            }))
-            .unwrap()
+        let player = |team, kills, healing| Player {
+            team,
+            kills,
+            healing,
+            assists: 0,
+            ..test_game(1, 1, true).me
         };
-        let players = [player("Amber", 3, Some(100)), player("Sapphire", 5, None)];
+        let players = [
+            player(Team::Amber, 3, Some(100)),
+            player(Team::Sapphire, 5, None),
+        ];
+        let leads =
+            |stat: Stat, value| stat.highlight(value, stat.leader_value(&players)).is_some();
         for p in &players {
-            assert!(Stat::Souls.leads(Some(p.souls), &players));
-            assert!(!Stat::Deaths.leads(Some(p.deaths), &players));
-            assert!(!Stat::Assists.leads(Some(p.assists), &players));
-            assert!(!Stat::Damage.leads(p.damage, &players));
+            assert!(leads(Stat::Souls, Some(p.souls)));
+            assert!(!leads(Stat::Deaths, Some(p.deaths)));
+            assert!(!leads(Stat::Assists, Some(p.assists)));
+            assert!(!leads(Stat::Damage, p.damage));
         }
-        assert!(Stat::Kills.leads(Some(5), &players));
-        assert!(!Stat::Kills.leads(Some(3), &players));
-        assert!(Stat::Healing.leads(Some(100), &players));
-        assert!(!Stat::Healing.leads(None, &players));
+        assert!(leads(Stat::Kills, Some(5)));
+        assert!(!leads(Stat::Kills, Some(3)));
+        assert!(leads(Stat::Healing, Some(100)));
+        assert!(!leads(Stat::Healing, None));
     }
 
     #[test]
@@ -988,30 +978,18 @@ mod tests {
 
     #[test]
     fn objective_damage_keeps_missing_values_last_in_both_directions() {
-        let player = |account, damage| {
-            serde_json::from_value(serde_json::json!({
-                "account": account, "hero": 1, "team": "Amber", "kills": 0, "deaths": 0,
-                "assists": 0, "souls": 0, "last_hits": 0, "boss_damage": damage
-            }))
-            .unwrap()
+        let player = |account, boss_damage| Player {
+            account,
+            boss_damage,
+            ..test_game(1, 1, true).me
         };
         let game = Game {
-            id: 1,
-            start: 0,
-            duration: 60,
-            winner: Team::Amber,
-            mode: 1,
-            match_mode: None,
-            me: player(1, None),
-            timeline: None,
             roster: Some(vec![
                 player(1, None),
                 player(2, Some(0)),
                 player(3, Some(500)),
             ]),
-            details_checked: true,
-            ranked_badge: None,
-            ranked_delta: None,
+            ..test_game(1, 1, true)
         };
         let mut sort = Sort::default();
         for expected in [[3, 2, 1], [2, 3, 1]] {
@@ -1040,18 +1018,9 @@ mod tests {
             ..me.clone()
         };
         let game = Game {
-            id: 2,
-            start: 200,
-            duration: 123,
-            winner: Team::Amber,
-            mode: 1,
-            match_mode: None,
             roster: Some(vec![mvp, me.clone()]),
-            timeline: None,
-            details_checked: true,
-            ranked_badge: None,
-            ranked_delta: None,
             me,
+            ..test_game(2, 6, true)
         };
         let rows = |sort: &Sort| {
             sort.team(&game, Team::Amber)

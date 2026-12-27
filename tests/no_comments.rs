@@ -78,8 +78,8 @@ fn legal_header(body: &str) -> bool {
 }
 
 fn reference_link(word: &str) -> bool {
+    let word = word.trim_start_matches(['<', '(']);
     let Some(url) = word
-        .trim_start_matches(['<', '('])
         .strip_prefix("https://")
         .or_else(|| word.strip_prefix("http://"))
     else {
@@ -120,7 +120,7 @@ fn allows_legal_headers_and_reference_links_only() {
     let source = "// Copyright 2026 Deadlock Lab
 /* SPDX-License-Identifier: MIT */
 fn f() {}
-// See https://github.com/org/repo/issues/123
+// See (http://github.com/org/repo/issues/123)
 /* https://www.rfc-editor.org/rfc/rfc9110.html */
 // https://example.com/issues/open
 // Copyright is not a header here

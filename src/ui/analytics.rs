@@ -4,15 +4,19 @@ mod stats;
 mod tests;
 
 use super::*;
-use crate::performance::{BaselineMap, PerformanceMetric, score_for};
-use stats::{Metric, heroes, highlights, previous, scored};
+use crate::performance::{BaselineMap, PerformanceMetric, baseline_for, score_for};
+pub(super) use stats::scored;
+use stats::{Metric, heroes, highlights, previous};
 use std::cmp::Ordering;
 
 pub(super) use rank::rank_view;
 
 fn panel() -> Div {
+    panel_frame().min_w_0()
+}
+
+pub(super) fn panel_frame() -> Div {
     column()
-        .min_w_0()
         .rounded(dp(RADIUS_MD))
         .border_1()
         .border_color(rgb(BORDER))
@@ -73,13 +77,8 @@ impl DashboardCache {
             (Metric::SoulsPerMinute, "souls.svg", "Souls/min"),
         ];
         let records = specs.map(|(metric, icon, name)| {
-            let reported = games
-                .iter()
-                .filter(|game| metric.value(game).is_some())
-                .count();
-            let best = metric
-                .record(&games)
-                .map(|(value, game)| (whole(value), game.me.hero, game.id));
+            let (best, reported) = metric.record(&games);
+            let best = best.map(|(value, game)| (whole(value), game.me.hero, game.id));
             RecordEntry {
                 icon,
                 name,
@@ -173,6 +172,10 @@ fn record_card(entry: &RecordEntry, total: usize, compact: bool) -> Div {
 
 fn hero_line(cells: [Div; 7], compact: bool) -> Div {
     let widths = [0.27, 0.075, 0.085, 0.195, 0.115, 0.115, 0.145];
+    table_line(cells, widths, compact)
+}
+
+fn table_line<const N: usize>(cells: [Div; N], widths: [f32; N], compact: bool) -> Div {
     row()
         .w_full()
         .px(dp(if compact { 10. } else { 14. }))
@@ -334,10 +337,14 @@ fn performance_panel(
     compact: bool,
 ) -> Div {
     let Some((key, baseline, scored)) = score_for(baselines, game, rank) else {
-        let unavailable = if matches!(game.result(), Outcome::Win | Outcome::Loss) {
-            "Performance is unavailable until hero averages load for this match. Check your connection or press Refresh."
-        } else {
+        let unavailable = if !matches!(game.result(), Outcome::Win | Outcome::Loss) {
             "Performance scores are shown for scored wins and losses."
+        } else if matches!(game.game_mode(), GameMode::Other(_)) {
+            "Hero averages are unavailable for this game mode."
+        } else if baseline_for(baselines, game, rank).is_some() {
+            "No reported stats can be compared with this hero’s averages."
+        } else {
+            "Performance is unavailable until hero averages load for this match. Check your connection or press Refresh."
         };
         return panel()
             .p(dp(if compact { 12. } else { 16. }))
