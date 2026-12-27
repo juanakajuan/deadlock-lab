@@ -37,8 +37,9 @@ case $mode in
         exit
         ;;
 esac
-cargo build --locked
-bin=$(realpath "${CARGO_TARGET_DIR:-target}/debug/deadlock-lab")
+source .claude/skills/verify/ocr.sh
+cargo build --locked --target-dir target
+bin=$(realpath target/debug/deadlock-lab)
 mkdir -p .audit
 proof=${session:-$(mktemp -d "$PWD/.audit/verify.XXXXXXXX")}
 echo "Evidence: $proof"
@@ -69,6 +70,9 @@ if [[ -d $PWD/.audit/x/usr/bin ]]; then
         exit 1
     fi
 fi
+for tool in Xvfb xdotool import magick tesseract; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool. Check PATH and .audit/x/usr/bin."; exit 1; }
+done
 export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/usr/share/vulkan/icd.d/lvp_icd.json}
 export LP_NUM_THREADS=${LP_NUM_THREADS:-0} OMP_THREAD_LIMIT=${OMP_THREAD_LIMIT:-1}
 [[ -r $VK_DRIVER_FILES ]] || { echo "Set VK_DRIVER_FILES to the Lavapipe ICD manifest"; exit 1; }
@@ -85,7 +89,10 @@ export DISPLAY=:$number
 "$bin" >"$proof/app.log" 2>&1 &
 app=$!
 for i in {1..150}; do
-    kill -0 "$app"
+    if ! kill -0 "$app" 2>/dev/null; then
+        echo "App exited before its window appeared. Check $proof/app.log and $proof/x.log."
+        exit 1
+    fi
     if win=$(xdotool search --all --onlyvisible --pid "$app" --name '^Deadlock Lab$' 2>/dev/null); then break; fi
     sleep .1
 done
@@ -117,8 +124,7 @@ click() {
 word() {
     snap "$1-${2:-1}-before"
     local xy
-    xy=$(tesseract "$proof/$1-${2:-1}-before.png" stdout --psm 11 -c tessedit_create_tsv=1 2>>"$proof/ocr.log" |
-        awk -v label="$1" -v nth="${2:-1}" '$12 == label && ++n == nth {print int($7+$9/2), int($8+$10/2)}')
+    xy=$(locate "$proof/$1-${2:-1}-before.png" "$1" "${2:-1}" 2>>"$proof/ocr.log")
     [[ $xy ]] || { echo "Cannot locate $1"; return 1; }
     click "${xy% *}" "${xy#* }"
 }
@@ -129,8 +135,19 @@ set -x
 case $mode in
     validation)
         xdotool key 0
-        expect_text typed '0'
-        grep -Eq '(^|[^0-9])0([^0-9]|$)' "$proof/typed.txt"
+        recognized=false
+        for attempt in {1..5}; do
+            snap typed
+            if zero "$proof/typed.png" >"$proof/typed.txt" 2>>"$proof/ocr.log"; then
+                recognized=true
+                break
+            elif [[ $? == 2 ]]; then
+                echo "OCR failed. Check $proof/ocr.log."
+                exit 1
+            fi
+            sleep .15
+        done
+        "$recognized" || { echo "Missing '0' in typed"; exit 1; }
         xdotool key Return
         expect_text enter 'Enter a numeric Steam ID or friend code'
         xdotool key BackSpace

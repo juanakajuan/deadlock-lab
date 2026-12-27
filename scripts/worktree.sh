@@ -13,6 +13,12 @@ if [[ $here == "$(realpath -- "$main")" ]]; then
 fi
 
 cp -Rn -- "$main/assets/." assets/
+for catalog in heroes ranks upgrades shop; do
+    if [[ ! -s assets/$catalog.json ]]; then
+        echo "Missing assets/$catalog.json. Follow README.md Run to fetch assets in the main checkout, then rerun scripts/worktree.sh." >&2
+        exit 1
+    fi
+done
 mkdir -p .audit
 if [[ -d $main/.audit/x && ! -e .audit/x ]]; then
     ln -s -- "$main/.audit/x" .audit/x
