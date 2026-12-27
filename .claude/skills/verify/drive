@@ -26,6 +26,11 @@ export XDG_CONFIG_HOME=$scratch/config XDG_CACHE_HOME=$scratch/cache
 if [[ -d $PWD/.audit/x/usr/bin ]]; then
     export PATH="$PWD/.audit/x/usr/bin:$PATH" LD_LIBRARY_PATH="$PWD/.audit/x/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export VK_DRIVER_FILES="$PWD/.audit/x/usr/share/vulkan/icd.d/lvp_icd.json" TESSDATA_PREFIX="$PWD/.audit/x"
+    if missing=$(ldd .audit/x/usr/lib/libvulkan_lvp.so | grep 'not found'); then
+        echo "The cached Vulkan driver in .audit/x is outdated. Replace its vulkan-swrast package. Missing libraries:"
+        echo "$missing"
+        exit 1
+    fi
 fi
 export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/usr/share/vulkan/icd.d/lvp_icd.json}
 [[ -r $VK_DRIVER_FILES ]] || { echo "Set VK_DRIVER_FILES to the Lavapipe ICD manifest"; exit 1; }
