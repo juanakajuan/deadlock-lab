@@ -2,12 +2,15 @@ mod timeline;
 
 use std::{
     collections::{HashMap, HashSet},
+    io::BufReader,
     time::Duration,
 };
 
 use anyhow::{Result, ensure};
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 
 use crate::{
     averages::HeroAverages,
@@ -17,16 +20,18 @@ use crate::{
 };
 
 pub(crate) fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
-    Ok(ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
+    let mut response = ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
         .header("User-Agent", "DeadlockLab/0.1")
         .config()
         .timeout_global(Some(Duration::from_secs(15)))
         .build()
-        .call()?
-        .body_mut()
-        .with_config()
-        .limit(24 * 1024 * 1024)
-        .read_json()?)
+        .call()?;
+    decode(response.body_mut())
+}
+
+fn decode<T: DeserializeOwned>(body: &mut ureq::Body) -> Result<T> {
+    let body = body.with_config().limit(24 * 1024 * 1024).reader();
+    Ok(serde_json::from_reader(BufReader::new(body)).map_err(ureq::Error::from)?)
 }
 
 pub fn retry(error: &anyhow::Error) -> Retry {
@@ -73,11 +78,7 @@ pub(crate) fn get_if_changed<T: DeserializeOwned>(
         .get("ETag")
         .and_then(|etag| etag.to_str().ok())
         .map(|etag| Validator(etag.to_owned()));
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(24 * 1024 * 1024)
-        .read_json()?;
+    let body = decode(response.body_mut())?;
     Ok(Fetched::Changed { body, validator })
 }
 
@@ -209,11 +210,21 @@ struct HistoryEntry {
     line: Line,
 }
 
-fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HistoryRow {
+    Entry(HistoryEntry),
+    Malformed(IgnoredAny),
+}
+
+fn history_games(rows: Vec<HistoryRow>, account: u32) -> Result<Vec<Game>> {
     let empty = rows.is_empty();
     let games: Vec<_> = rows
         .into_iter()
-        .filter_map(|row| serde_json::from_value::<HistoryEntry>(row).ok())
+        .filter_map(|row| match row {
+            HistoryRow::Entry(entry) => Some(entry),
+            HistoryRow::Malformed(_) => None,
+        })
         .filter(|row| row.line.account_id == account)
         .map(|row| row.header.game(row.line.player(None), None))
         .collect();
@@ -239,8 +250,16 @@ struct Metadata {
 
 #[derive(Deserialize)]
 struct MatchInfo {
-    #[serde(flatten)]
-    header: Header,
+    match_id: u64,
+    start_time: u32,
+    #[serde(alias = "match_duration_s")]
+    duration_s: u32,
+    #[serde(alias = "match_result", deserialize_with = "team")]
+    winning_team: Team,
+    game_mode: u32,
+    match_mode: Option<u32>,
+    ranked_display_badge: Option<u32>,
+    ranked_delta: Option<i32>,
     players: Vec<Line>,
     #[serde(default, deserialize_with = "timeline::rows")]
     objectives: Vec<timeline::Objective>,
@@ -250,14 +269,11 @@ struct MatchInfo {
 
 impl MatchInfo {
     fn scoreboard(self, id: u64, account: u32) -> Result<Option<Game>> {
-        ensure!(
-            self.header.match_id == id,
-            "metadata is for a different match"
-        );
+        ensure!(self.match_id == id, "metadata is for a different match");
         let roster: Vec<_> = self
             .players
             .iter()
-            .map(|line| line.player(Some(self.header.duration_s)))
+            .map(|line| line.player(Some(self.duration_s)))
             .collect();
         ensure!(
             roster.iter().any(|p| p.team == Team::Amber)
@@ -268,7 +284,17 @@ impl MatchInfo {
             return Ok(None);
         };
         let timeline = self.timeline(&self.players[index]);
-        let mut game = self.header.game(roster[index].clone(), Some(roster));
+        let header = Header {
+            match_id: self.match_id,
+            start_time: self.start_time,
+            duration_s: self.duration_s,
+            winning_team: self.winning_team,
+            game_mode: self.game_mode,
+            match_mode: self.match_mode,
+            ranked_display_badge: self.ranked_display_badge,
+            ranked_delta: self.ranked_delta,
+        };
+        let mut game = header.game(roster[index].clone(), Some(roster));
         game.timeline = Some(timeline);
         Ok(Some(game))
     }
@@ -467,7 +493,11 @@ pub fn baselines(key: BaselineKey) -> Result<HeroAverages> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    fn history_games(rows: Vec<Value>, account: u32) -> Result<Vec<Game>> {
+        super::history_games(serde_json::from_value(Value::Array(rows))?, account)
+    }
 
     #[test]
     fn only_dropped_requests_and_server_faults_retry_early() {
