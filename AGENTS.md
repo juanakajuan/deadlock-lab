@@ -2,7 +2,7 @@
 
 ## Pull Requests
 
-Open a PR only when the user asks; never open one automatically.
+Whenever code changes are made, open a PR automatically for that change. Do not wait for the user to ask.
 
 ## Shipping Shortcut ("ship it")
 
@@ -14,4 +14,3 @@ When the user says **"ship it"** (case-insensitive):
 4. Run `scripts/deploy.sh` from the `main` checkout to build and install the updated Linux desktop binary to `~/.local/bin`.
 
 Only run this sequence when checks for the current change have already passed. If a check fails or the merge cannot proceed cleanly, stop and report the blocker instead of forcing it.
-
