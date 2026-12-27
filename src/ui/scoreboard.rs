@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::Player;
+use crate::performance;
 use chrono::{DateTime, Local};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -218,10 +219,17 @@ fn metric(
 }
 
 impl Tracker {
-    fn banner(&self, game: &Game, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn banner(&self, feed: &Feed, game: &Game, compact: bool, cx: &mut Context<Self>) -> Div {
         let id = game.id;
         let copied = self.copied.is_some();
         let copy_color = if copied { WIN } else { GOLD };
+        let score = performance::score_for(
+            &feed.book.baselines,
+            game,
+            feed.book.ranks.get(&feed.account).copied(),
+        )
+        .map(|(_, _, score)| format!("{:.0}", score.score))
+        .unwrap_or_else(|| "—".into());
         let when = DateTime::from_timestamp(game.start, 0)
             .map(|ts| {
                 ts.with_timezone(&Local)
@@ -298,7 +306,9 @@ impl Tracker {
                 "HEALING",
                 number(me.healing),
                 compact,
-            ));
+            ))
+            .child(divider().h(dp(32.)).bg(rgb(BORDER_STRONG)))
+            .child(metric("leader.svg", 14., "SCORE", score, compact));
         column()
             .relative()
             .w_full()
@@ -801,11 +811,19 @@ impl Tracker {
                     )
                 });
         };
-        let pane = pane.child(self.banner(game, compact, cx));
+        let pane = pane.child(self.banner(feed, game, compact, cx));
         match self.detail {
             Detail::Compare => {
-                return pane
-                    .child(analytics::comparison(&feed.book.games, game, compact).mt(dp(18.)));
+                return pane.child(
+                    analytics::comparison(
+                        &feed.book.games,
+                        &feed.book.baselines,
+                        feed.book.ranks.get(&feed.account).copied(),
+                        game,
+                        compact,
+                    )
+                    .mt(dp(18.)),
+                );
             }
             Detail::Timeline => {
                 if game.timeline.is_none() && feed.loading.contains(&game.id) {

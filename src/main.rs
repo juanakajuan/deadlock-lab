@@ -5,6 +5,7 @@ mod ingest;
 mod local;
 mod log;
 mod model;
+mod performance;
 mod shop;
 mod ui;
 

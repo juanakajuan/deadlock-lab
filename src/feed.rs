@@ -13,7 +13,8 @@ use crate::{
     ingest::IngestLog,
     local::Local,
     log::MatchLog,
-    model::{Award, Game, Profile, Rank},
+    model::{Award, Game, GameMode, Profile, Rank},
+    performance::{BaselineKey, BaselineMap, HeroBaseline},
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -27,6 +28,8 @@ pub struct Library {
     pub names: HashMap<u32, String>,
     #[serde(default)]
     pub ranks: HashMap<u32, Rank>,
+    #[serde(default)]
+    pub baselines: BaselineMap,
 }
 
 impl Library {
@@ -99,6 +102,7 @@ pub enum Event {
     Awards(Vec<u64>, anyhow::Result<Vec<(u64, Option<Award>)>>),
     Names(anyhow::Result<Vec<Profile>>),
     Ranks(anyhow::Result<Vec<(u32, Option<Rank>)>>),
+    Baselines(BaselineKey, anyhow::Result<HashMap<u32, HeroBaseline>>),
 }
 
 fn monitor(path: Option<PathBuf>, helper: Option<PathBuf>, out: Sender<Event>) {
@@ -199,6 +203,8 @@ pub struct Feed {
     awards_loading: bool,
     awards_seen: HashSet<u64>,
     ranks_fetched: HashSet<u32>,
+    baselines_loading: HashSet<BaselineKey>,
+    baselines_seen: HashSet<BaselineKey>,
     tx: Sender<Event>,
 }
 
@@ -252,6 +258,8 @@ impl Feed {
             awards_loading: false,
             awards_seen: HashSet::new(),
             ranks_fetched: HashSet::new(),
+            baselines_loading: HashSet::new(),
+            baselines_seen: HashSet::new(),
         }
     }
 
@@ -350,12 +358,42 @@ impl Feed {
         });
     }
 
+    fn sync_baselines(&mut self) {
+        let rank = self.book.ranks.get(&self.account).copied();
+        let mut keys = HashSet::new();
+        for game in &self.book.games {
+            let mode = game.game_mode();
+            let Some(key) = BaselineKey::scope(mode, None) else {
+                continue;
+            };
+            keys.insert(key);
+            if mode == GameMode::Ranked
+                && let Some(rank) = rank
+            {
+                keys.insert(BaselineKey {
+                    mode,
+                    tier: Some(rank.tier()),
+                });
+            }
+        }
+        let requested: Vec<_> = keys
+            .into_iter()
+            .filter(|key| !self.book.baselines.contains_key(key))
+            .filter(|key| self.baselines_seen.insert(*key))
+            .filter(|key| self.baselines_loading.insert(*key))
+            .collect();
+        for key in requested {
+            self.send(move || Event::Baselines(key, api::baselines(key)));
+        }
+    }
+
     pub fn refresh(&mut self) {
         if self.refreshing {
             return;
         }
         self.awards_seen.clear();
         self.ranks_fetched.clear();
+        self.baselines_seen.clear();
         self.history();
         self.awards();
         if let Some(id) = self.selected {
@@ -375,6 +413,7 @@ impl Feed {
         }
         self.fetch_ranks(ids.iter().copied(), true);
         self.send(move || Event::Names(api::profiles(&ids)));
+        self.sync_baselines();
     }
 
     fn tick(&mut self, finished: Option<u64>, hints: Vec<u64>) {
@@ -510,6 +549,16 @@ impl Feed {
                     return false;
                 }
             }
+            Event::Baselines(key, result) => {
+                self.baselines_loading.remove(&key);
+                let Ok(heroes) = result else {
+                    return false;
+                };
+                if heroes.is_empty() || self.book.baselines.get(&key) == Some(&heroes) {
+                    return false;
+                }
+                self.book.baselines.insert(key, heroes);
+            }
         }
         self.reconcile_selection(previous);
         let latest = self.book.games.first().map(|g| g.id);
@@ -521,6 +570,7 @@ impl Feed {
         {
             self.details(id, false);
         }
+        self.sync_baselines();
         if !self.cache_unreadable {
             self.save_error = local
                 .save(&format!("{}.json", self.account), &self.book)
@@ -873,6 +923,7 @@ mod tests {
         }))
         .unwrap();
         assert!(library.ranks.is_empty());
+        assert!(library.baselines.is_empty());
         assert_eq!(library.names.get(&1).map(String::as_str), Some("Player"));
     }
 
@@ -902,5 +953,36 @@ mod tests {
         assert!(!feed.book.ranks.contains_key(&2));
 
         assert!(!feed.apply(Event::Ranks(Err(anyhow::anyhow!("network"))), &local));
+    }
+
+    #[test]
+    fn baselines_event_caches_hero_averages_and_ignores_empty_or_failed_results() {
+        let (tx, _) = async_channel::unbounded();
+        let mut feed = Feed::from_cache(1, Library::default(), tx);
+        feed.cache_unreadable = true;
+        let local = Local::discover();
+        let standard = BaselineKey::mode(GameMode::Standard);
+        let ranked = BaselineKey::mode(GameMode::Ranked);
+        let heroes = HashMap::from([(
+            7,
+            HeroBaseline {
+                matches: 100,
+                kda: Some(3.),
+                souls_per_min: Some(600.),
+                damage_per_min: None,
+                objective_damage_per_min: None,
+                healing_per_min: None,
+            },
+        )]);
+
+        assert!(feed.apply(Event::Baselines(standard, Ok(heroes.clone())), &local));
+        assert_eq!(feed.book.baselines.get(&standard), Some(&heroes));
+        assert!(!feed.apply(Event::Baselines(standard, Ok(heroes)), &local));
+        assert!(!feed.apply(
+            Event::Baselines(ranked, Err(anyhow::anyhow!("network"))),
+            &local
+        ));
+        assert!(!feed.apply(Event::Baselines(ranked, Ok(HashMap::new())), &local));
+        assert!(!feed.book.baselines.contains_key(&ranked));
     }
 }

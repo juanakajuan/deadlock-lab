@@ -4,7 +4,7 @@ Start from the [live baseline](README.md#live-baseline) in History. Use a scored
 
 ## Review tabs
 
-- **`compare`.** Click Compare and run `snap compare`. Check Personal comparison shows this game's kills, deaths and assists from the header alongside the earlier averages and differences.
+- **`compare`.** Click Compare and run `snap compare`. Check Personal comparison shows the performance score, the five stat ratios against hero averages, and this game's kills, deaths and assists alongside the earlier averages and differences.
 - **`timeline`.** Click Timeline and run `snap timeline`. Check the souls advantage chart and timestamped match events for the selected match. An unavailable timeline does not verify recorded events.
 - **`hero-stats`.** Click Hero stats and run `snap heroes`. Check for personal records and hero statistics across games, not a single roster. Return to Scoreboard.
 - **`rank`.** Click Rank and run `snap rank`. Check for current and peak rank cards, 7 and 30 day rank point changes, a rank points line chart with win/loss markers, record per rank and ranked by hero tables. Rank requires ranked matches with reported rank progress; an empty or partial account can still verify the empty state and hidden-game note. Return to Scoreboard.
