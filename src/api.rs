@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
+    averages::HeroAverages,
     model::{Award, Game, GameMode, Outcome, Player, Profile, Rank, Team},
     performance::{BaselineKey, HeroBaseline},
 };
@@ -390,13 +391,18 @@ fn combine_baselines(
         .collect()
 }
 
-pub fn baselines(key: BaselineKey) -> Result<HashMap<u32, HeroBaseline>> {
+pub fn baselines(key: BaselineKey) -> Result<HeroAverages> {
     let query = baseline_query(key)?;
     let hero_rows: Vec<AnalyticsHeroStats> =
         get(&format!("analytics/hero-stats?bucket=no_bucket&{query}"))?;
     let game_rows: Vec<AnalyticsGameStats> =
         get(&format!("analytics/game-stats?bucket=hero&{query}")).unwrap_or_default();
-    Ok(combine_baselines(hero_rows, game_rows))
+    let timed = !game_rows.is_empty();
+    let heroes = combine_baselines(hero_rows, game_rows);
+    Ok(HeroAverages {
+        complete: timed && !heroes.is_empty(),
+        heroes,
+    })
 }
 
 #[cfg(test)]
