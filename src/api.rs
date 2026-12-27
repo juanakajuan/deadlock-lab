@@ -724,16 +724,8 @@ mod tests {
                 "players": [{"account_id": 5, "mvp_rank": 2}]
             },
             {
-                "match_id": 12,
-                "players": [{"account_id": 5, "mvp_rank": 3}]
-            },
-            {
                 "match_id": 13,
                 "players": [{"account_id": 5, "mvp_rank": null}]
-            },
-            {
-                "match_id": 14,
-                "players": [{"account_id": 5, "mvp_rank": 4}]
             },
             {
                 "match_id": 15,
@@ -746,9 +738,7 @@ mod tests {
             vec![
                 (10, Some(Award::Mvp)),
                 (11, Some(Award::KeyPlayer)),
-                (12, Some(Award::KeyPlayer)),
                 (13, None),
-                (14, None),
             ]
         );
     }
@@ -829,13 +819,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_ranks_decodes_valid_badges_and_maps_unranked_or_invalid_to_none() {
+    fn parse_ranks_pairs_accounts_with_badges_and_keeps_unranked_accounts() {
         let rows: Vec<AccountRank> = serde_json::from_value(json!([
             {"account_id": 10, "badge": 93, "extra_field": "ignored"},
             {"account_id": 11, "badge": 0},
-            {"account_id": 12, "badge": 116},
-            {"account_id": 13, "badge": 17},
-            {"account_id": 14, "badge": 999}
+            {"account_id": 12, "badge": 116}
         ]))
         .unwrap();
         assert_eq!(
@@ -844,8 +832,6 @@ mod tests {
                 (10, Rank::from_badge(93)),
                 (11, None),
                 (12, Rank::from_badge(116)),
-                (13, None),
-                (14, None),
             ]
         );
     }

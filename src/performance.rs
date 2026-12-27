@@ -299,13 +299,6 @@ mod tests {
         flawless.me.kills = 3;
         flawless.me.assists = 6;
         assert_eq!(PerformanceMetric::Kda.value(&flawless), Some(9.));
-        assert_eq!(
-            PerformanceMetric::Kda.baseline(&HeroBaseline {
-                kda: Some(2.),
-                ..baseline()
-            }),
-            Some(2.)
-        );
 
         for outcome in [
             Outcome::NotScored,

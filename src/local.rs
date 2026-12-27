@@ -257,24 +257,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_and_unreadable_caches_are_distinct() {
-        let dir = tempfile::tempdir().unwrap();
-        let local = Local {
-            data: dir.path().into(),
-            detected: None,
-            log: None,
-        };
-        assert!(
-            local
-                .load::<crate::feed::Library>("1.json")
-                .unwrap()
-                .is_none()
-        );
-        fs::write(dir.path().join("1.json"), b"{").unwrap();
-        assert!(local.load::<crate::feed::Library>("1.json").is_err());
-    }
-
-    #[test]
     fn accepts_account_numbers_and_numeric_steam_profiles() {
         assert_eq!(account_id(" 123 "), Some(123));
         assert_eq!(

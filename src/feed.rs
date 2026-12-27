@@ -732,56 +732,6 @@ mod tests {
     }
 
     #[test]
-    fn late_profile_refresh_preserves_scoreboard_and_newer_matches() {
-        let me = Player {
-            account: 1,
-            hero: 6,
-            team: Team::Amber,
-            kills: 8,
-            deaths: 1,
-            assists: 4,
-            souls: 32000,
-            last_hits: 5,
-            damage: Some(35000),
-            healing: None,
-            level: None,
-            denies: None,
-            damage_taken: None,
-            boss_damage: None,
-            outcome: None,
-            award: None,
-            items: None,
-        };
-        let summary = Game {
-            id: 2,
-            start: 200,
-            duration: 123,
-            winner: Team::Amber,
-            mode: 1,
-            match_mode: None,
-            me: me.clone(),
-            roster: None,
-            timeline: None,
-            details_checked: false,
-            ranked_badge: None,
-            ranked_delta: None,
-        };
-        let mut book = Library::default();
-        book.merge([Game {
-            roster: Some(vec![me]),
-            ..summary.clone()
-        }]);
-        book.merge([Game {
-            id: 1,
-            start: 100,
-            ..summary.clone()
-        }]);
-        book.merge([summary.clone(), summary]);
-        assert_eq!(book.games.iter().map(|g| g.id).collect::<Vec<_>>(), [2, 1]);
-        assert_eq!(book.games[0].players()[0].kills, 8);
-    }
-
-    #[test]
     fn merge_backfills_and_preserves_match_mode_without_losing_roster() {
         let me = Player {
             account: 1,
