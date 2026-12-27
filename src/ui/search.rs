@@ -158,6 +158,7 @@ impl Tracker {
                     hero,
                     title: hero.map(hero_name).unwrap_or_else(|| "All heroes".into()),
                     selected: hero == self.filters.hero,
+                    detail: None,
                 })
                 .collect(),
         )

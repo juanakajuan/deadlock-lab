@@ -3,9 +3,11 @@ mod code;
 use serde::{Deserialize, Serialize};
 
 use crate::local::Local;
+use crate::model::{Game, Outcome};
 
 pub const STAGES: [&str; 4] = ["Early game", "Mid game", "Late game", "Situational"];
 pub const NAME_BYTES: usize = 64;
+pub const MIN_GAMES: usize = 5;
 const KEY: &str = "builds.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -28,6 +30,30 @@ impl Default for Build {
 impl Build {
     pub fn items(&self) -> impl Iterator<Item = u32> + '_ {
         self.stages.iter().flatten().copied()
+    }
+
+    pub fn core_items(&self) -> impl Iterator<Item = u32> + '_ {
+        self.stages[..STAGES.len() - 1].iter().flatten().copied()
+    }
+
+    pub fn matches(&self, game: &Game) -> bool {
+        if game.me.hero != self.hero || !matches!(game.result(), Outcome::Win | Outcome::Loss) {
+            return false;
+        }
+        let Some(final_items) = &game.me.items else {
+            return false;
+        };
+        let core: Vec<u32> = self.core_items().collect();
+        !core.is_empty() && core.iter().all(|id| final_items.contains(id))
+    }
+
+    pub fn record(&self, games: &[Game]) -> Record {
+        let mut record = Record::default();
+        for game in games.iter().filter(|game| self.matches(game)) {
+            record.games += 1;
+            record.wins += usize::from(game.result() == Outcome::Win);
+        }
+        record
     }
 
     pub fn add(&mut self, stage: usize, id: u32) {
@@ -59,6 +85,22 @@ impl Build {
             return Err("Choose an item from the shop first.");
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Record {
+    pub games: usize,
+    pub wins: usize,
+}
+
+impl Record {
+    pub fn losses(&self) -> usize {
+        self.games - self.wins
+    }
+
+    pub fn win_rate(&self) -> Option<f64> {
+        (self.games >= MIN_GAMES).then(|| 100. * self.wins as f64 / self.games as f64)
     }
 }
 
@@ -142,6 +184,71 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn game(id: u64, hero: u32, won: bool, items: Option<Vec<u32>>) -> Game {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "start": id,
+            "duration": 600,
+            "winner": if won { "Amber" } else { "Sapphire" },
+            "mode": 1,
+            "me": {
+                "account": 1, "hero": hero, "team": "Amber",
+                "kills": 1, "deaths": 1, "assists": 1, "souls": 1000, "last_hits": 10,
+                "items": items
+            },
+            "roster": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn record_matches_hero_core_items_and_scored_games_only() {
+        let mut build = Build::default();
+        build.hero = 11;
+        build.add(0, 100);
+        build.add(2, 200);
+        build.add(3, 300);
+        let mut unscored = game(6, 11, true, Some(vec![100, 200]));
+        unscored.me.outcome = Some(Outcome::NotScored);
+        let games = vec![
+            game(1, 11, true, Some(vec![100, 200])),
+            game(2, 11, false, Some(vec![100, 200, 300, 400])),
+            game(3, 11, true, Some(vec![100])),
+            game(4, 11, true, Some(vec![100, 200, 300])),
+            game(5, 12, true, Some(vec![100, 200])),
+            game(6, 11, true, None),
+            unscored,
+        ];
+        let record = build.record(&games);
+        assert_eq!(record, Record { games: 3, wins: 2 });
+        assert_eq!(record.losses(), 1);
+        assert_eq!(record.win_rate(), None);
+
+        let mut situational_only = Build::default();
+        situational_only.hero = 11;
+        situational_only.add(3, 300);
+        assert_eq!(situational_only.record(&games).games, 0);
+    }
+
+    #[test]
+    fn win_rate_requires_minimum_games() {
+        let mut build = Build::default();
+        build.add(0, 100);
+        let games: Vec<_> = (1..MIN_GAMES as u64)
+            .map(|id| game(id, build.hero, true, Some(vec![100])))
+            .collect();
+        let record = build.record(&games);
+        assert_eq!(record.games, MIN_GAMES - 1);
+        assert_eq!(record.win_rate(), None);
+
+        let mut games = games;
+        games.push(game(99, build.hero, false, Some(vec![100])));
+        let record = build.record(&games);
+        assert_eq!(record.games, MIN_GAMES);
+        assert_eq!(record.wins, MIN_GAMES - 1);
+        assert!((record.win_rate().unwrap() - 80.).abs() < 1e-9);
+    }
 
     #[test]
     fn moving_across_stages_preserves_purchase_order_and_uniqueness() {
