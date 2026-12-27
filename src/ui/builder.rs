@@ -261,13 +261,16 @@ impl Tracker {
         }
         self.builder.source = Source::Loading;
         let local = self.local.clone();
-        let refresh = cx.background_spawn(async move { Catalog::refresh(&local) });
+        let known = self.builder.catalog.validator.clone();
+        let refresh = cx.background_spawn(async move { Catalog::refresh(&local, known.as_ref()) });
         cx.spawn(async move |this, cx| {
             let result = refresh.await;
             let _ = this.update(cx, |v, cx| {
                 v.builder.source = match result {
-                    Ok(catalog) => {
-                        v.builder.catalog = Rc::new(catalog);
+                    Ok(changed) => {
+                        if let Some(catalog) = changed {
+                            v.builder.catalog = Rc::new(catalog);
+                        }
                         Source::Updated(Instant::now())
                     }
                     Err(error) => {

@@ -9,7 +9,7 @@ use async_channel::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    api,
+    api::{self, Fetched, Validator},
     averages::{Averages, HeroAverages},
     backoff::{Backoff, Retry},
     ingest::IngestLog,
@@ -99,7 +99,7 @@ pub enum Event {
         finished: Option<u64>,
         hints: Vec<u64>,
     },
-    History(anyhow::Result<Vec<Game>>),
+    History(anyhow::Result<Fetched<Vec<Game>>>),
     Details(u64, anyhow::Result<Option<Game>>),
     Awards(Vec<u64>, anyhow::Result<Vec<(u64, Option<Award>)>>),
     Names(anyhow::Result<Vec<Profile>>),
@@ -204,6 +204,7 @@ pub struct Feed {
     pending: BTreeMap<u64, Pending>,
     next_history: Instant,
     history_retry: Option<Backoff>,
+    history_validator: Option<Validator>,
     failed: HashMap<u64, Backoff>,
     awards_loading: bool,
     awards_seen: HashSet<u64>,
@@ -260,6 +261,7 @@ impl Feed {
             unsaved: false,
             next_history: Instant::now(),
             history_retry: None,
+            history_validator: None,
             loading: HashSet::new(),
             pending: BTreeMap::new(),
             failed: HashMap::new(),
@@ -318,6 +320,9 @@ impl Feed {
     }
 
     fn send(&self, fetch: impl FnOnce() -> Event + Send + 'static) {
+        if self.tx.is_closed() {
+            return;
+        }
         let tx = self.tx.clone();
         thread::spawn(move || {
             let _ = tx.send_blocking(fetch());
@@ -346,7 +351,8 @@ impl Feed {
             self.refreshing = true;
             self.next_history = Instant::now() + HISTORY_INTERVAL;
             let account = self.account;
-            self.send(move || Event::History(api::history(account)));
+            let known = self.history_validator.clone();
+            self.send(move || Event::History(api::history(account, known.as_ref())));
         }
     }
 
@@ -495,8 +501,8 @@ impl Feed {
             Event::History(result) => {
                 self.refreshing = false;
                 self.offline = result.is_err();
-                let games = match result {
-                    Ok(games) => games,
+                let history = match result {
+                    Ok(history) => history,
                     Err(error) => {
                         self.history_retry = Some(Backoff::after(
                             self.history_retry.as_ref(),
@@ -506,10 +512,13 @@ impl Feed {
                         return true;
                     }
                 };
+                if let Fetched::Changed { body, validator } = history {
+                    self.unsaved |= self.book.merge(body);
+                    self.history_validator = validator;
+                }
                 self.history_retry = None;
                 let now = Instant::now();
                 self.failed.values_mut().for_each(|wait| wait.wake(now));
-                self.unsaved |= self.book.merge(games);
                 self.awards();
             }
             Event::Details(id, result) => {
@@ -991,6 +1000,41 @@ mod tests {
         assert!(!feed.apply(Event::Ranks(Err(anyhow::anyhow!("network"))), &local));
     }
 
+    fn changed_history(body: Vec<Game>) -> Event {
+        Event::History(Ok(Fetched::Changed {
+            body,
+            validator: None,
+        }))
+    }
+
+    #[test]
+    fn unchanged_history_recovers_from_offline_and_keeps_matches() {
+        let (tx, _) = async_channel::unbounded();
+        let mut feed = Feed::from_cache(1, Library::default(), Averages::default(), tx);
+        feed.cache_unreadable = true;
+        let local = Local::discover();
+        let validator: Validator = serde_json::from_value(json!("W/\"a\"")).unwrap();
+        feed.apply(
+            Event::History(Ok(Fetched::Changed {
+                body: vec![cached_roster()],
+                validator: Some(validator),
+            })),
+            &local,
+        );
+        feed.refreshing = true;
+        assert!(feed.apply(Event::History(Err(anyhow::anyhow!("network"))), &local));
+        assert!(feed.offline && feed.history_validator.is_some());
+
+        feed.refreshing = true;
+        feed.failed
+            .insert(2, Backoff::after(None, Retry::Scheduled, Instant::now()));
+        assert!(feed.apply(Event::History(Ok(Fetched::Unchanged)), &local));
+        assert!(!feed.refreshing && !feed.offline);
+        assert!(feed.loading.contains(&2) && feed.awards_loading);
+        assert_eq!(feed.book.games.len(), 1);
+        assert!(feed.history_validator.is_some());
+    }
+
     fn averages(complete: bool) -> HeroAverages {
         HeroAverages {
             heroes: HashMap::from([(
@@ -1026,7 +1070,7 @@ mod tests {
         };
 
         feed.apply(Event::Baselines(standard, Ok(averages(true))), &local);
-        feed.apply(Event::History(Ok(vec![game.clone()])), &local);
+        feed.apply(changed_history(vec![game.clone()]), &local);
 
         assert!(!feed.save_error);
         let book: Library = local.load("1.json").unwrap().unwrap();
