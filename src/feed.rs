@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     api,
     averages::{Averages, HeroAverages},
+    backoff::{Backoff, Retry},
     ingest::IngestLog,
     local::Local,
     log::MatchLog,
@@ -202,7 +203,8 @@ pub struct Feed {
     pub loading: HashSet<u64>,
     pending: BTreeMap<u64, Pending>,
     next_history: Instant,
-    failed: HashSet<u64>,
+    history_retry: Option<Backoff>,
+    failed: HashMap<u64, Backoff>,
     awards_loading: bool,
     awards_seen: HashSet<u64>,
     ranks_fetched: HashSet<u32>,
@@ -257,9 +259,10 @@ impl Feed {
             cache_unreadable: false,
             unsaved: false,
             next_history: Instant::now(),
+            history_retry: None,
             loading: HashSet::new(),
             pending: BTreeMap::new(),
-            failed: HashSet::new(),
+            failed: HashMap::new(),
             awards_loading: false,
             awards_seen: HashSet::new(),
             ranks_fetched: HashSet::new(),
@@ -329,6 +332,15 @@ impl Feed {
         self.send(move || Event::Details(id, api::scoreboard(id, account, steam)));
     }
 
+    fn sync_selected(&mut self, now: Instant) {
+        if let Some(id) = self.selected
+            && !self.pending.contains_key(&id)
+            && self.failed.get(&id).is_none_or(|wait| wait.due(now))
+        {
+            self.details(id, false);
+        }
+    }
+
     fn history(&mut self) {
         if !self.refreshing {
             self.refreshing = true;
@@ -393,6 +405,8 @@ impl Feed {
     pub fn refresh(&mut self) {
         if !self.refreshing {
             self.averages.retry_now();
+            self.history_retry = None;
+            self.failed.clear();
             self.fetch();
         }
     }
@@ -448,7 +462,8 @@ impl Feed {
         {
             self.details(id, steam);
         }
-        if now >= self.next_history {
+        self.sync_selected(now);
+        if now >= self.next_history || self.history_retry.as_ref().is_some_and(|r| r.due(now)) {
             self.history();
         }
     }
@@ -480,26 +495,43 @@ impl Feed {
             Event::History(result) => {
                 self.refreshing = false;
                 self.offline = result.is_err();
-                let Ok(games) = result else {
-                    return true;
+                let games = match result {
+                    Ok(games) => games,
+                    Err(error) => {
+                        self.history_retry = Some(Backoff::after(
+                            self.history_retry.as_ref(),
+                            api::retry(&error),
+                            Instant::now(),
+                        ));
+                        return true;
+                    }
                 };
+                self.history_retry = None;
+                let now = Instant::now();
+                self.failed.values_mut().for_each(|wait| wait.wake(now));
                 self.unsaved |= self.book.merge(games);
-                self.failed.clear();
                 self.awards();
             }
             Event::Details(id, result) => {
                 self.loading.remove(&id);
-                if let Ok(Some(game)) = result {
-                    self.failed.remove(&id);
-                    let ids = game.players().iter().map(|p| p.account).collect::<Vec<_>>();
-                    self.fetch_ranks(ids.iter().copied(), true);
-                    self.send(move || Event::Names(api::profiles(&ids)));
-                    self.unsaved |= self.book.merge([game]);
-                } else {
-                    if matches!(result, Ok(None)) {
-                        self.pending.remove(&id);
+                let retry = match result {
+                    Ok(Some(game)) => {
+                        self.failed.remove(&id);
+                        let ids = game.players().iter().map(|p| p.account).collect::<Vec<_>>();
+                        self.fetch_ranks(ids.iter().copied(), true);
+                        self.send(move || Event::Names(api::profiles(&ids)));
+                        self.unsaved |= self.book.merge([game]);
+                        None
                     }
-                    self.failed.insert(id);
+                    Ok(None) => {
+                        self.pending.remove(&id);
+                        Some(Retry::Scheduled)
+                    }
+                    Err(error) => Some(api::retry(&error)),
+                };
+                if let Some(retry) = retry {
+                    let wait = Backoff::after(self.failed.get(&id), retry, Instant::now());
+                    self.failed.insert(id, wait);
                 }
             }
             Event::Awards(requested, result) => {
@@ -569,12 +601,7 @@ impl Feed {
         let latest = self.book.games.first().map(|g| g.id);
         self.pending
             .retain(|&id, _| Some(id) >= latest && !self.book.complete(id));
-        if let Some(id) = self.selected
-            && !self.failed.contains(&id)
-            && !self.pending.contains_key(&id)
-        {
-            self.details(id, false);
-        }
+        self.sync_selected(Instant::now());
         self.sync_baselines();
         if self.unsaved && !self.cache_unreadable {
             self.save_error = local

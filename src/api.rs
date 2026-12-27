@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::{
     averages::HeroAverages,
+    backoff::Retry,
     model::{Award, Game, GameMode, Outcome, Player, Profile, Rank, Team},
     performance::{BaselineKey, HeroBaseline},
 };
@@ -26,6 +27,16 @@ pub(crate) fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
         .with_config()
         .limit(24 * 1024 * 1024)
         .read_json()?)
+}
+
+pub fn retry(error: &anyhow::Error) -> Retry {
+    match error.downcast_ref::<ureq::Error>() {
+        None => Retry::Scheduled,
+        Some(ureq::Error::StatusCode(408)) => Retry::Early,
+        Some(ureq::Error::StatusCode(400..500)) => Retry::Scheduled,
+        Some(ureq::Error::Json(error)) if error.is_data() || error.is_syntax() => Retry::Scheduled,
+        Some(_) => Retry::Early,
+    }
 }
 
 fn team<'de, D: Deserializer<'de>>(de: D) -> Result<Team, D::Error> {
@@ -409,6 +420,28 @@ pub fn baselines(key: BaselineKey) -> Result<HeroAverages> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_dropped_requests_and_server_faults_retry_early() {
+        for (status, expected) in [
+            (400, Retry::Scheduled),
+            (404, Retry::Scheduled),
+            (408, Retry::Early),
+            (429, Retry::Scheduled),
+            (503, Retry::Early),
+        ] {
+            assert_eq!(retry(&ureq::Error::StatusCode(status).into()), expected);
+        }
+        assert_eq!(retry(&ureq::Error::HostNotFound.into()), Retry::Early);
+        let malformed = serde_json::from_str::<u32>("<html>").unwrap_err();
+        assert_eq!(
+            retry(&ureq::Error::Json(malformed).into()),
+            Retry::Scheduled
+        );
+        let truncated = serde_json::from_str::<Vec<u32>>("[1,").unwrap_err();
+        assert_eq!(retry(&ureq::Error::Json(truncated).into()), Retry::Early);
+        assert_eq!(retry(&anyhow::anyhow!("no usable rows")), Retry::Scheduled);
+    }
 
     #[test]
     fn history_keeps_valid_rows_without_inventing_damage() {
