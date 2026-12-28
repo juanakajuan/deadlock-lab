@@ -1,0 +1,12 @@
+[
+  ["clock", "SELECT min(tick) AS tick, \"m_pGameRules__m_flGameStartTime\" AS start_time, \"m_pGameRules__m_nTotalPausedTicks\" AS paused_ticks, \"m_pGameRules__m_bGamePaused\" AS paused FROM CCitadelGameRulesProxy GROUP BY 2,3,4 ORDER BY 1"],
+  ["ultimates", "SELECT min(tick) AS tick, entity_index, \"m_unLobbyPlayerSlot\" AS slot, \"m_PlayerDataGlobal__m_nHeroID\" AS hero, \"m_PlayerDataGlobal__m_bUltimateTrained\" AS trained, \"m_hHeroPawn\" AS hero_pawn, \"m_hPawn\" AS pawn, \"m_PlayerDataGlobal__m_flUltimateCooldownStart\" AS cooldown_start, \"m_PlayerDataGlobal__m_flUltimateCooldownEnd\" AS cooldown_end FROM CCitadelPlayerController GROUP BY 2,3,4,5,6,7,8,9 ORDER BY 1"],
+  ["positions", "SELECT tick, entity_index, \"m_nHeroID\" AS hero, \"m_hController\" AS controller, \"m_hDefaultController\" AS default_controller, \"m_iTeamNum\" AS team, \"m_iHealth\" AS health, \"CBodyComponent__m_cellX\" AS cell_x, \"CBodyComponent__m_cellY\" AS cell_y, \"CBodyComponent__m_cellZ\" AS cell_z, \"CBodyComponent__m_vecX\" AS x, \"CBodyComponent__m_vecY\" AS y, \"CBodyComponent__m_vecZ\" AS z FROM CCitadelPlayerPawn WHERE tick % 16 = 0"],
+  ["abilities", "SELECT * FROM ImportantAbilityUsedEvent"],
+  ["interrupts", "SELECT * FROM AbilityInterruptedEvent"],
+  ["failures", "SELECT * FROM AbilityLateFailureEvent"],
+  ["effects", "SELECT * FROM AbilityNotifyEvent"],
+  ["kills", "SELECT * FROM HeroKilledEvent"],
+  ["objectives", "SELECT * FROM BossKilledEvent"],
+  ["damage", "SELECT * FROM DamageEvent"]
+]

@@ -12,6 +12,7 @@ use crate::{
     api::{self, Fetched, Validator},
     averages::{Averages, HeroAverages},
     backoff::{Backoff, Retry},
+    collection::Collector,
     ingest::IngestLog,
     local::Local,
     log::MatchLog,
@@ -225,6 +226,7 @@ pub struct Feed {
     names_failed: bool,
     baselines_loading: HashSet<BaselineKey>,
     tx: Sender<Event>,
+    collector: Option<Collector>,
 }
 
 impl Feed {
@@ -233,7 +235,17 @@ impl Feed {
             .log
             .clone()
             .filter(|_| local.detected.is_none_or(|id| account == id));
-        Self::start(account, local, averages, path, local.ingest_path(account))
+        let (mut feed, rx) =
+            Self::start(account, local, averages, path, local.ingest_path(account));
+        feed.collector = Collector::start(local, account);
+        feed.collect();
+        (feed, rx)
+    }
+
+    fn collect(&self) {
+        if let Some(collector) = &self.collector {
+            collector.update(&self.book.games);
+        }
     }
 
     pub fn visit(account: u32, local: &Local, averages: Averages) -> (Self, Receiver<Event>) {
@@ -269,6 +281,7 @@ impl Feed {
             book,
             averages,
             tx,
+            collector: None,
             source: SyncSource::History,
             refreshing: false,
             offline: false,
@@ -590,6 +603,7 @@ impl Feed {
                 };
                 if let Fetched::Changed { body, validator } = history {
                     self.unsaved |= self.book.merge(body);
+                    self.collect();
                     self.history_validator = validator;
                 }
                 self.history_retry = None;
@@ -612,6 +626,7 @@ impl Feed {
                         let ids = game.players().iter().map(|p| p.account).collect::<Vec<_>>();
                         self.fetch_people(ids, !self.book.complete(id));
                         self.unsaved |= self.book.merge([game]);
+                        self.collect();
                         None
                     }
                     Ok(None) => {

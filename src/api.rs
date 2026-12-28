@@ -24,13 +24,25 @@ pub(crate) fn get<T: DeserializeOwned>(path: &str) -> Result<T> {
 }
 
 fn get_within<T: DeserializeOwned>(path: &str, timeout: Duration) -> Result<T> {
-    let mut response = ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
+    decode(&mut request_body(path, timeout)?)
+}
+
+fn request_body(path: &str, timeout: Duration) -> Result<ureq::Body> {
+    Ok(ureq::get(format!("https://api.deadlock-api.com/v1/{path}"))
         .header("User-Agent", "DeadlockLab/0.1")
         .config()
         .timeout_global(Some(timeout))
         .build()
-        .call()?;
-    decode(response.body_mut())
+        .call()?
+        .into_body())
+}
+
+pub fn full_metadata(id: u64) -> Result<Vec<u8>> {
+    let path = format!("matches/{id}/metadata?disable_steam=true");
+    Ok(request_body(&path, TIMEOUT)?
+        .with_config()
+        .limit(24 * 1024 * 1024)
+        .read_to_vec()?)
 }
 
 fn decode<T: DeserializeOwned>(body: &mut ureq::Body) -> Result<T> {
