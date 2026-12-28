@@ -144,3 +144,15 @@ fn award_rate_combines_mvp_and_key_without_assuming_unchecked_games_had_no_award
     assert_eq!(heroes(&[&mvp, &key, &other])[0].award_rate(), "≥66%");
     assert_eq!(heroes(&[&other])[0].award_rate(), "—");
 }
+
+#[test]
+fn comparison_uses_latest_twenty_matching_games_even_when_history_is_unsorted() {
+    let mut games: Vec<_> = (1..=23).map(|id| game(id, 1, id % 2 == 0)).collect();
+    games.push(game(24, 2, true));
+    games.rotate_left(8);
+    let prior = previous(&games, &game(25, 1, true));
+    assert_eq!(
+        prior.iter().map(|g| g.id).collect::<Vec<_>>(),
+        (4..=23).rev().collect::<Vec<_>>()
+    );
+}

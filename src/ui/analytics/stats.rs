@@ -9,13 +9,16 @@ pub(in crate::ui) fn scored(games: &[Game], mode: Option<GameMode>) -> impl Iter
 }
 
 pub(super) fn previous<'a>(games: &'a [Game], selected: &Game) -> Vec<&'a Game> {
-    scored(games, Some(selected.game_mode()))
+    let mut prior: Vec<_> = scored(games, Some(selected.game_mode()))
         .filter(|game| {
             game.start < selected.start
                 && game.id != selected.id
                 && game.me.hero == selected.me.hero
         })
-        .collect()
+        .collect();
+    prior.sort_unstable_by_key(|game| Reverse((game.start, game.id)));
+    prior.truncate(20);
+    prior
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

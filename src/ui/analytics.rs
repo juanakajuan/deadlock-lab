@@ -2,6 +2,7 @@ mod rank;
 mod stats;
 #[cfg(test)]
 mod tests;
+mod trend;
 
 use super::*;
 use crate::performance::{BaselineMap, PerformanceMetric, baseline_for, score_for};
@@ -349,7 +350,7 @@ fn performance_panel(
         return panel()
             .p(dp(if compact { 12. } else { 16. }))
             .gap(dp(8.))
-            .child(heading("Performance score", 19.))
+            .child(heading("Performance score · Hero benchmark", 19.))
             .child(body(unavailable, 13., MUTED));
     };
     let size = if compact { 13. } else { 14. };
@@ -403,7 +404,7 @@ fn performance_panel(
                     row()
                         .gap(dp(10.))
                         .child(heading(format!("Performance {:.0}", scored.score), 20.))
-                        .child(label("SCORE")),
+                        .child(label("HERO BENCHMARK")),
                 )
                 .child(
                     text(
@@ -439,26 +440,36 @@ pub(super) fn comparison(
     compact: bool,
 ) -> Div {
     let prior = previous(games, game);
-    let noun = if prior.len() == 1 { "game" } else { "games" };
     let scope = format!(
-        "{}  ·  {}  ·  {} earlier scored {noun}",
+        "{}  ·  {}  ·  {} prior scored {}",
         hero_name(game.me.hero),
         game.game_mode().label(),
-        prior.len()
+        prior.len(),
+        if prior.len() == 1 { "game" } else { "games" }
     );
-    let view = column()
+    column()
         .w_full()
         .flex_none()
         .gap(dp(10.))
         .child(title("Personal comparison", scope, compact))
-        .child(performance_panel(baselines, rank, game, compact).mt(dp(4.)));
-    if prior.is_empty() {
-        return view.child(body(
-            "No earlier scored games loaded for this hero and mode.",
-            13.,
-            MUTED,
-        ));
-    }
+        .when(prior.is_empty(), |view| {
+            view.child(body(
+                "No earlier scored games loaded for this hero and mode.",
+                13.,
+                MUTED,
+            ))
+        })
+        .when(!prior.is_empty(), |view| {
+            view.child(personal_table(&prior, game, compact))
+        })
+        .child(performance_panel(baselines, rank, game, compact).mt(dp(4.)))
+}
+
+fn personal_table(prior: &[&Game], game: &Game, compact: bool) -> Div {
+    let (wins, losses): (Vec<_>, Vec<_>) = prior
+        .iter()
+        .copied()
+        .partition(|game| game.result() == Outcome::Win);
     let metrics = [
         (Metric::Kills, "Kills"),
         (Metric::Deaths, "Deaths"),
@@ -468,45 +479,54 @@ pub(super) fn comparison(
         (Metric::DamagePerMinute, "Damage/min"),
         (Metric::HealingPerMinute, "Healing/min"),
     ];
-    let averages = metrics.map(|(metric, _)| metric.average(&prior));
-    let sparse = averages.iter().any(|&(_, count)| count != prior.len());
     let size = if compact { 13. } else { 14. };
-    let labels = column()
-        .gap(dp(6.))
-        .w(dp(80.))
-        .flex_none()
-        .child(div().h(line_height_for(12.)))
-        .child(text("This game", size, TEXT))
-        .child(text("Earlier avg", size, MUTED))
-        .child(text("Difference", size, TEXT_SECONDARY))
-        .when(sparse, |c| c.child(label("Games used")));
-    let columns = metrics
-        .into_iter()
-        .zip(averages)
-        .map(|((metric, name), (average, count))| {
-            let current = metric.value(game);
-            let value = match metric {
-                Metric::Kills | Metric::Deaths | Metric::Assists => current.map(whole),
-                _ => current.map(decimal),
-            };
-            let mean = average.map_or_else(|| "—".into(), decimal);
-            column()
-                .flex_1()
-                .min_w_0()
-                .items_end()
-                .gap(dp(6.))
-                .child(label(name))
-                .child(
-                    text(value.unwrap_or_else(|| "—".into()), size, TEXT)
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(text(mean, size, MUTED))
-                .child(difference(metric, current, average, size))
-                .when(sparse, |c| c.child(label(count.to_string())))
-        });
-    view.child(
-        panel()
-            .p(dp(if compact { 12. } else { 16. }))
-            .child(row().child(labels).children(columns)),
-    )
+    let cell = |element: Div, width: f32| element.w(dp(width)).flex_none().text_right();
+    let stat = |element: Div| element.w(dp(if compact { 88. } else { 120. })).flex_none();
+    let number = |element| cell(element, if compact { 65. } else { 90. });
+    let mean = |element| cell(element, if compact { 83. } else { 108. });
+    let header = row()
+        .pb(dp(8.))
+        .border_b_1()
+        .border_color(rgb(BORDER))
+        .child(stat(label("Stat")))
+        .child(number(label("This game")))
+        .child(mean(label("Recent avg")))
+        .child(mean(label(format!("Wins ({})", wins.len()))))
+        .child(mean(label(format!("Losses ({})", losses.len()))))
+        .child(number(label("vs avg")))
+        .child(label("Trend").ml(dp(18.)));
+    let mut sparse = false;
+    let rows = metrics.into_iter().map(|(metric, name)| {
+        let current = metric.value(game);
+        let (average, count) = metric.average(prior);
+        sparse |= count != prior.len();
+        let avg_cell = |(value, used): (Option<f64>, usize), total| {
+            let mut value = value.map_or_else(|| "—".into(), decimal);
+            if used != total {
+                value.push_str(&format!(" ({used})"));
+            }
+            mean(text(value, size, TEXT_SECONDARY))
+        };
+        row()
+            .py(dp(5.))
+            .border_b_1()
+            .border_color(rgb(BORDER_SUBTLE))
+            .child(stat(text(name, size, TEXT)))
+            .child(number(
+                text(trend::value_label(metric, current), size, TEXT)
+                    .font_weight(FontWeight::SEMIBOLD),
+            ))
+            .child(avg_cell((average, count), prior.len()))
+            .child(avg_cell(metric.average(&wins), wins.len()))
+            .child(avg_cell(metric.average(&losses), losses.len()))
+            .child(number(difference(metric, current, average, size)))
+            .child(trend::plot(metric, name, prior, game, average).ml(dp(18.)))
+    });
+    panel()
+        .p(dp(if compact { 12. } else { 16. }))
+        .when(prior.len() < 5, |p| p.child(body("Limited history · Fewer than 5 earlier games.", 13., GOLD).mb(dp(8.))))
+        .child(header)
+        .children(rows)
+        .child(body("Oldest to newest · Gold marks this game. The horizontal line shows your recent average. Hover for match details.", 12., MUTED).mt(dp(8.)))
+        .when(sparse, |p| p.child(body("Counts beside averages show how many games reported that stat.", 12., MUTED)))
 }
