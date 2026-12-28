@@ -1,6 +1,7 @@
 mod analytics;
 mod build;
 mod builder;
+mod coach;
 mod focus;
 mod history;
 mod item;
@@ -457,6 +458,7 @@ enum View {
 enum Detail {
     Scoreboard,
     Compare,
+    Coach,
     Timeline,
     Heroes,
     Rank,
@@ -521,6 +523,7 @@ impl Render for PaneView {
                 }
                 PaneSlot::Saved => tracker.saved_sidebar(compact, cx),
                 PaneSlot::Details => {
+                    tracker.prepare_coach(cx);
                     let feed = tracker.feed.as_ref().expect("details require a feed");
                     let game = match tracker.view {
                         View::Saved => tracker.saved.selected_game(),
@@ -632,6 +635,7 @@ pub struct Tracker {
     settings_open: bool,
     scale_save_error: bool,
     detail: Detail,
+    coach: coach::Coach,
     local: Local,
     view: View,
     saved: saved::Saved,
@@ -670,6 +674,7 @@ impl Tracker {
             local,
             view: View::History,
             detail: Detail::Scoreboard,
+            coach: coach::Coach::default(),
             saved: saved::Saved::default(),
             feed: None,
             subscription: None,
@@ -701,6 +706,7 @@ impl Tracker {
             Feed::visit(id, &self.local, averages)
         };
         self.view = View::History;
+        self.coach = coach::Coach::load(&self.local, id);
         self.saved = saved::Saved::load(&self.local, id);
         self.saved.complete(&self.local, &feed.book.games);
         self.feed = Some(feed);
@@ -710,6 +716,12 @@ impl Tracker {
             while let Ok(event) = rx.recv().await {
                 if this
                     .update(cx, |view, cx| {
+                        if let crate::feed::Event::Archived(id) = event {
+                            if view.coach.ids_changed(id) && view.detail == Detail::Coach {
+                                cx.notify();
+                            }
+                            return;
+                        }
                         let feed = view.feed.as_mut().unwrap();
                         let old = feed.selected;
                         let changed = feed.apply(event, &view.local);

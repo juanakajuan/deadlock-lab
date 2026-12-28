@@ -705,6 +705,7 @@ impl Tracker {
     ) -> Div {
         let tabs = [
             (Detail::Scoreboard, "Scoreboard"),
+            (Detail::Coach, "Coach"),
             (Detail::Compare, "Compare"),
             (Detail::Timeline, "Timeline"),
             (Detail::Heroes, "Hero stats"),
@@ -713,11 +714,17 @@ impl Tracker {
         let controls = history::segments().children(
             tabs.into_iter()
                 .filter(|(tab, _)| {
-                    self.view == View::History || !matches!(tab, Detail::Heroes | Detail::Rank)
+                    (self.visits.is_empty() || *tab != Detail::Coach)
+                        && (self.view == View::History
+                            || !matches!(tab, Detail::Heroes | Detail::Rank))
                 })
                 .map(|(tab, name)| {
                     history::segment(name, self.detail == tab)
-                        .px(dp(14.))
+                        .px(dp(if viewport.width < px(COMPACT_WIDTH) {
+                            9.
+                        } else {
+                            14.
+                        }))
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.detail = tab;
                             v.filters.focus = search::Focus::None;
@@ -810,6 +817,7 @@ impl Tracker {
         };
         let pane = pane.child(self.banner(feed, game, compact, cx));
         match self.detail {
+            Detail::Coach => return pane.child(self.coaching(feed, game, cx)),
             Detail::Compare => {
                 return pane.child(
                     analytics::comparison(
