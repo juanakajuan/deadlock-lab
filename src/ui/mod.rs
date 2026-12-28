@@ -1094,14 +1094,7 @@ impl Tracker {
                             r.child(if compact {
                                 rank_icon(rank, 32.).into_any_element()
                             } else {
-                                rank_badge(rank, 32., 13.)
-                                    .px(dp(8.))
-                                    .py(dp(2.))
-                                    .rounded(dp(RADIUS_XS))
-                                    .bg(rgb(SURFACE_CONTROL))
-                                    .border_1()
-                                    .border_color(rgb(BORDER_SUBTLE))
-                                    .into_any_element()
+                                rank_badge(rank, 32., 13.).into_any_element()
                             })
                         })
                         .child(icon("chevron.svg", 14., MUTED))
