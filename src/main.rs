@@ -2,6 +2,7 @@ mod api;
 mod averages;
 mod backoff;
 mod builds;
+mod collection;
 mod feed;
 mod ingest;
 mod local;
@@ -79,6 +80,14 @@ impl WindowState {
 }
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--collect-match")) {
+        if let Err(error) = collection::command(args.collect()) {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     Application::new().with_assets(Assets).run(|cx: &mut App| {
         let fonts = [
             "reaver-bold.otf",

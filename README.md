@@ -77,6 +77,26 @@ If you already use Deadlock API Ingest, the tracker also checks `$XDG_DATA_HOME/
 
 **Waiting for stats** means the app detected a match but has not received a scoreboard. It retries frequently at first, allows one Steam fallback after 12 seconds, and backs off for up to an hour. Profile history updates separately every minute. The log supplies IDs, not scores. If the provider has not received the results, the tracker cannot show them yet. If you missed the end of several games while the app was closed, the log shortcut prioritizes the latest one.
 
+## Coaching data
+
+For the active account, a background worker archives the complete [match metadata](https://api.deadlock-api.com/docs) for up to 100 recent games, newest first, then picks up new matches. It skips existing files, retries unavailable games while they remain in history and never requests a Steam fallback. Visiting another profile doesn't start collection. Set `DEADLOCK_NO_COLLECTION=1` to disable automatic collection.
+
+The archive lives under `coaching-v1/<account>/<match>/` in the app data directory. Each `metadata.json.zst` preserves the original response, including other players' account IDs, stat samples, purchases, damage sources, deaths, paths and objectives when available. Archived games stay on disk after they leave history. To remove them, close the app and delete the corresponding directories. Disable collection to prevent backfill.
+
+To collect one game for the selected account without opening the app, run:
+
+```sh
+deadlock-lab --collect-match MATCH_ID
+deadlock-lab --collect-match MATCH_ID --replay
+deadlock-lab --collect-match MATCH_ID --events
+```
+
+`--replay` saves a full Zstandard-compressed Source 2 demo as `match.dem.zst` while the replay is available. This can take hundreds of MB per game. The app fetches the replay location from Deadlock API and downloads from Valve over HTTP. It checks decompression and the demo header, which cannot authenticate the file. The app does not execute the replay.
+
+`--events` works independently of the local demo. It submits the match ID and bundled SQL to Deadlock API. It uses shared query quota and the service creates public result URLs. It sends no local files. The command waits up to 15 minutes for the job and may fail if the demo expired or its schema differs. Rerun to retry. Metadata stays available independently.
+
+A completed `events-v1/` contains the queries and Zstandard-compressed NDJSON for game clock changes, ultimate cooldowns, pawn positions and health sampled on updates at ticks divisible by 16, ability events, interruptions, failures, effects, kills, objectives and damage. Use `zstd -dc` to read either format. Replay coordinates retain their raw cell and offset fields. When the pawn's hero ID is absent, match the low 14 bits of `positions.default_controller` to `ultimates.entity_index` and check that the low 14 bits of `ultimates.hero_pawn` match `positions.entity_index`. Ignore invalid handles and spectator rows. Preserve tick and pause information when aligning events. Metadata path samples can drift from the game clock. Missing events or fields do not establish inactivity.
+
 ## Controls and storage
 
 - When you close the window, the app saves its size and whether it was maximized. The next time you open the app, it restores these settings.

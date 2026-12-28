@@ -107,6 +107,10 @@ impl Local {
         }
     }
 
+    pub fn collection_dir(&self, account: u32) -> PathBuf {
+        self.data.join("coaching-v1").join(account.to_string())
+    }
+
     pub fn ingest_path(&self, account: u32) -> Option<PathBuf> {
         (self.detected == Some(account)).then(|| {
             self.data
