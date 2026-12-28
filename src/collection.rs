@@ -13,18 +13,18 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use crate::{local::Local, model::Game};
+use crate::{feed::Event, local::Local, model::Game};
 
 pub struct Collector(Sender<Vec<u64>>);
 
 impl Collector {
-    pub fn start(local: &Local, account: u32) -> Option<Self> {
+    pub fn start(local: &Local, account: u32, out: async_channel::Sender<Event>) -> Option<Self> {
         if std::env::var_os("DEADLOCK_NO_COLLECTION").is_some() {
             return None;
         }
         let root = local.collection_dir(account);
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || collect(root, account, rx));
+        thread::spawn(move || collect(root, account, rx, out));
         Some(Self(tx))
     }
 
@@ -33,7 +33,7 @@ impl Collector {
     }
 }
 
-fn collect(root: PathBuf, account: u32, rx: Receiver<Vec<u64>>) {
+fn collect(root: PathBuf, account: u32, rx: Receiver<Vec<u64>>, out: async_channel::Sender<Event>) {
     let mut ids = Vec::new();
     let mut retry = HashMap::new();
     let mut next = Instant::now();
@@ -58,7 +58,10 @@ fn collect(root: PathBuf, account: u32, rx: Receiver<Vec<u64>>) {
             continue;
         };
         let delay = match metadata(&root, account, id) {
-            Ok(_) => 2,
+            Ok(_) => {
+                let _ = out.send_blocking(Event::Archived(id));
+                2
+            }
             Err(error) => {
                 eprintln!("Could not archive match {id}: {error:#}");
                 retry.insert(id, now + Duration::from_secs(600));

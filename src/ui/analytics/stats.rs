@@ -8,7 +8,7 @@ pub(in crate::ui) fn scored(games: &[Game], mode: Option<GameMode>) -> impl Iter
     })
 }
 
-pub(super) fn previous<'a>(games: &'a [Game], selected: &Game) -> Vec<&'a Game> {
+pub(in crate::ui) fn previous<'a>(games: &'a [Game], selected: &Game) -> Vec<&'a Game> {
     let mut prior: Vec<_> = scored(games, Some(selected.game_mode()))
         .filter(|game| {
             game.start < selected.start

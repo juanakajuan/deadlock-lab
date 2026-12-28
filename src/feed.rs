@@ -97,6 +97,7 @@ pub enum SyncSource {
 }
 
 pub enum Event {
+    Archived(u64),
     Tick {
         source: SyncSource,
         finished: Option<u64>,
@@ -237,7 +238,7 @@ impl Feed {
             .filter(|_| local.detected.is_none_or(|id| account == id));
         let (mut feed, rx) =
             Self::start(account, local, averages, path, local.ingest_path(account));
-        feed.collector = Collector::start(local, account);
+        feed.collector = Collector::start(local, account, feed.tx.clone());
         feed.collect();
         (feed, rx)
     }
@@ -568,6 +569,7 @@ impl Feed {
     pub fn apply(&mut self, event: Event, local: &Local) -> bool {
         let previous = self.book.games.first().map(|g| g.id);
         match event {
+            Event::Archived(_) => return false,
             Event::Tick {
                 source,
                 finished,

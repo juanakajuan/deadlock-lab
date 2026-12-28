@@ -6,8 +6,8 @@ mod trend;
 
 use super::*;
 use crate::performance::{BaselineMap, PerformanceMetric, baseline_for, score_for};
-pub(super) use stats::scored;
-use stats::{Metric, heroes, highlights, previous};
+use stats::{Metric, heroes, highlights};
+pub(super) use stats::{previous, scored};
 use std::cmp::Ordering;
 
 pub(super) use rank::rank_view;
